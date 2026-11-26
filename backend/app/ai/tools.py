@@ -10,6 +10,7 @@ import re
 import time
 from typing import Any
 
+from app.ai.sandbox_ownership import fetch_owner_email, normalize_mailbox
 from app.db import open_connection
 from app.seams import ToolCallRecord
 
@@ -18,20 +19,29 @@ MAX_TOOL_CALLS_PER_RUN = 6
 _ORDER_ID_PATTERN = re.compile(r"[A-Z0-9_-]{1,32}")
 
 
+def _order_access_denied() -> dict[str, Any]:
+    return {"denied": True, "reason": "Order access denied"}
+
+
 @dataclass(frozen=True)
 class ToolExecutionContext:
-    """Server-injected execution context carrying ticket identity and ownership hook."""
+    """Server-injected execution context for policy-checked reads.
+
+    Only effective_order_id and verified_owner_email authorize access; actor_role and
+    customer_email are audit and display fields that never grant or deny a read.
+    """
 
     ticket_id: int
     ticket_no: str
     customer_email: str
     actor_role: str = "system"
     enforce_ownership: bool = False
-    allowed_order_ids: set[str] | None = None
+    effective_order_id: str | None = None
+    verified_owner_email: str | None = None
 
 
 class ToolPolicy:
-    """Validates tool names, order_id format, call budget, and optional ownership."""
+    """Validates tool names, order_id format, call budget, and strict order ownership."""
 
     def __init__(self, max_calls: int = MAX_TOOL_CALLS_PER_RUN) -> None:
         self.max_calls = max_calls
@@ -55,10 +65,14 @@ class ToolPolicy:
         if not _ORDER_ID_PATTERN.fullmatch(normalized):
             return None, {"denied": True, "reason": "Invalid order_id format"}
 
-        if context.enforce_ownership and context.allowed_order_ids is not None:
-            allowed = {item.strip().upper() for item in context.allowed_order_ids}
-            if normalized not in allowed:
-                return None, {"denied": True, "reason": "Order access denied by ownership policy"}
+        if context.enforce_ownership:
+            if normalize_mailbox(context.verified_owner_email) is None:
+                return None, _order_access_denied()
+            resolved = (context.effective_order_id or "").strip().upper()
+            if not resolved:
+                return None, _order_access_denied()
+            if normalized != resolved:
+                return None, _order_access_denied()
 
         return normalized, None
 
@@ -124,7 +138,9 @@ class RunToolExecutor:
             assert normalized_id is not None
             arguments = {"order_id": normalized_id}
             cache_key = (tool_name, normalized_id)
-            if cache_key in self._cache:
+            if self._context.enforce_ownership:
+                result = self._execute_strict(tool_name, normalized_id, cache_key)
+            elif cache_key in self._cache:
                 result = copy.deepcopy(self._cache[cache_key])
             else:
                 result = self._run_query(tool_name, normalized_id)
@@ -142,6 +158,36 @@ class RunToolExecutor:
         if self._on_tool_call is not None:
             self._on_tool_call(record)
         return result
+
+    def _execute_strict(
+        self, tool_name: str, order_id: str, cache_key: tuple[str, str]
+    ) -> dict[str, Any]:
+        """Authorize the resolved order, then read or reuse cache; denials stay uncached."""
+        with closing(open_connection(self._db_path)) as conn:
+            # Missing tables raise as infrastructure failures; absent grants are denials.
+            if not self._is_authorized_owner(conn, order_id):
+                return _order_access_denied()
+            if cache_key in self._cache:
+                return copy.deepcopy(self._cache[cache_key])
+            if tool_name == "query_order":
+                result = self._fetch_order(conn, order_id)
+            else:
+                result = self._fetch_payment(conn, order_id)
+            if result.get("exists") is not True:
+                return _order_access_denied()
+            self._cache[cache_key] = copy.deepcopy(result)
+            return result
+
+    def _is_authorized_owner(self, conn: Any, order_id: str) -> bool:
+        owner = fetch_owner_email(conn, order_id)
+        if owner is None:
+            return False
+        if owner != normalize_mailbox(self._context.verified_owner_email):
+            return False
+        row = conn.execute(
+            "SELECT 1 FROM mock_orders WHERE order_id = ?", (order_id,)
+        ).fetchone()
+        return row is not None
 
     def _run_query(self, tool_name: str, normalized_id: str) -> dict[str, Any]:
         with closing(open_connection(self._db_path)) as conn:
