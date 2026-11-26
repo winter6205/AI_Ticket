@@ -1,4 +1,5 @@
-/docs/archive/v1.0/
+/docs/archive/
+/docs/plans/
 .env
 .env.*
 !.env.example
