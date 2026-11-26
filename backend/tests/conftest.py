@@ -1,11 +1,13 @@
 """Shared test fixtures and deterministic seam fakes for backend tests."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 import threading
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 
 from app.config import Settings
@@ -16,8 +18,14 @@ from app.seams import (
     AnalysisRequest,
     AnalysisUsage,
     DeliveryOutcome,
+    MailMessage,
     ToolCallRecord,
 )
+from tests.oidc_issuer import OidcIssuer
+
+TEST_PUBLIC_ORIGIN = "http://testserver"
+TEST_STAFF_GROUP = "ai-ticket-operators"
+TEST_SESSION_SECRET = "test-oidc-session-secret-0123456789abcdef"
 
 
 class FakeAnalyzerAdapter:
@@ -110,6 +118,35 @@ class StubNotifierAdapter:
         return DeliveryOutcome(status="SENT", http_status=200, latency_ms=10)
 
 
+class FakeMailer:
+    """Deterministic MailerSeam capturing messages and queued delivery outcomes."""
+
+    def __init__(self) -> None:
+        self.messages: list[MailMessage] = []
+        self._outcomes: list[DeliveryOutcome] = []
+        self._handler: Callable[[MailMessage], DeliveryOutcome] | None = None
+        self._lock = threading.Lock()
+
+    def queue_outcome(self, outcome: DeliveryOutcome) -> None:
+        with self._lock:
+            self._outcomes.append(outcome)
+
+    def set_handler(
+        self, handler: Callable[[MailMessage], DeliveryOutcome] | None
+    ) -> None:
+        self._handler = handler
+
+    def send(self, message: MailMessage) -> DeliveryOutcome:
+        with self._lock:
+            self.messages.append(message)
+            queued = self._outcomes.pop(0) if self._outcomes else None
+        if self._handler is not None:
+            return self._handler(message)
+        if queued is not None:
+            return queued
+        return DeliveryOutcome(status="SENT", latency_ms=5)
+
+
 def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
     """Construct isolated Settings pointing at a temporary SQLite database."""
     defaults: dict[str, Any] = {
@@ -125,6 +162,68 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
     return Settings(**defaults)
 
 
+def make_enterprise_settings(
+    tmp_path: Path, issuer: OidcIssuer, **overrides: Any
+) -> Settings:
+    """Construct enterprise Settings bound to a local test issuer."""
+    defaults: dict[str, Any] = {
+        "auth_mode": "enterprise",
+        "oidc_issuer": issuer.issuer,
+        "oidc_client_id": issuer.client_id,
+        "oidc_client_secret": issuer.client_secret,
+        "oidc_staff_group": TEST_STAFF_GROUP,
+        "public_origin": TEST_PUBLIC_ORIGIN,
+        "oidc_session_secret": TEST_SESSION_SECRET,
+        "session_cookie_secure": False,
+    }
+    defaults.update(overrides)
+    return make_settings(tmp_path, **defaults)
+
+
+def start_staff_login(
+    client: TestClient, *, return_to: str = "/admin"
+) -> httpx.Response:
+    """Request the app login redirect without following it."""
+    return client.get(
+        "/api/auth/login",
+        params={"return_to": return_to},
+        follow_redirects=False,
+    )
+
+
+def authorize_at_issuer(authorize_url: str) -> str:
+    """Approve at the real issuer and return the callback URL it redirects to."""
+    with httpx.Client(follow_redirects=False, timeout=5.0) as http:
+        response = http.get(authorize_url)
+    assert response.status_code == 302, response.text
+    return response.headers["location"]
+
+
+def callback_target(callback_url: str) -> str:
+    """Reduce the absolute callback URL to the path the app client can request."""
+    parts = urlsplit(callback_url)
+    return f"{parts.path}?{parts.query}" if parts.query else parts.path
+
+
+def complete_login(
+    client: TestClient,
+    issuer: OidcIssuer,
+    *,
+    return_to: str = "/admin",
+    groups: list[str] | None = None,
+    callback_mutator: Callable[[str], str] | None = None,
+) -> httpx.Response:
+    """Run the full login redirect through the local issuer and app callback."""
+    if groups is not None:
+        issuer.identity.groups = list(groups)
+    start = start_staff_login(client, return_to=return_to)
+    assert start.status_code == 302, start.text
+    callback_url = authorize_at_issuer(start.headers["location"])
+    if callback_mutator is not None:
+        callback_url = callback_mutator(callback_url)
+    return client.get(callback_target(callback_url), follow_redirects=False)
+
+
 @pytest.fixture
 def fake_analyzer() -> FakeAnalyzerAdapter:
     return FakeAnalyzerAdapter()
@@ -133,6 +232,11 @@ def fake_analyzer() -> FakeAnalyzerAdapter:
 @pytest.fixture
 def stub_notifier() -> StubNotifierAdapter:
     return StubNotifierAdapter()
+
+
+@pytest.fixture
+def fake_mailer() -> FakeMailer:
+    return FakeMailer()
 
 
 @pytest.fixture
@@ -159,11 +263,41 @@ def client(
     settings: Settings,
     fake_analyzer: FakeAnalyzerAdapter,
     stub_notifier: StubNotifierAdapter,
+    fake_mailer: FakeMailer,
 ) -> TestClient:
     app = create_app(
         settings=settings,
         analyzer=fake_analyzer,
         notifier=stub_notifier,
+        mailer=fake_mailer,
+    )
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def oidc_issuer() -> Iterator[OidcIssuer]:
+    with OidcIssuer() as issuer:
+        yield issuer
+
+
+@pytest.fixture
+def enterprise_settings(tmp_path: Path, oidc_issuer: OidcIssuer) -> Settings:
+    return make_enterprise_settings(tmp_path, oidc_issuer)
+
+
+@pytest.fixture
+def enterprise_client(
+    enterprise_settings: Settings,
+    fake_analyzer: FakeAnalyzerAdapter,
+    stub_notifier: StubNotifierAdapter,
+    fake_mailer: FakeMailer,
+) -> Iterator[TestClient]:
+    app = create_app(
+        settings=enterprise_settings,
+        analyzer=fake_analyzer,
+        notifier=stub_notifier,
+        mailer=fake_mailer,
     )
     with TestClient(app) as test_client:
         yield test_client

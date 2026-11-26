@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 
 from app.constants import DEPARTMENT_SEEDS
+from app.errors import StartupConfigurationError
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS departments (
@@ -132,7 +133,49 @@ CREATE TABLE IF NOT EXISTS ticket_events (
 
 CREATE INDEX IF NOT EXISTS idx_ticket_events_ticket_id
     ON ticket_events(ticket_id, id);
+
+CREATE TABLE IF NOT EXISTS app_metadata (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS auth_sessions (
+    token_hash TEXT PRIMARY KEY,
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    email TEXT,
+    email_verified INTEGER NOT NULL,
+    role TEXT NOT NULL,
+    display_name TEXT,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires
+    ON auth_sessions(expires_at);
+
+CREATE TABLE IF NOT EXISTS ticket_email_verifications (
+    ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_sent_at TEXT NOT NULL,
+    consumed_at TEXT
+);
 """
+
+_TICKET_COLUMN_UPGRADES = (
+    ("verified_email", "ALTER TABLE tickets ADD COLUMN verified_email TEXT"),
+    ("email_verified_at", "ALTER TABLE tickets ADD COLUMN email_verified_at TEXT"),
+)
+
+_VERIFIED_EMAIL_INDEX_SQL = """
+CREATE INDEX IF NOT EXISTS idx_tickets_verified_email
+    ON tickets(ticket_no, verified_email)
+"""
+
+DEPLOYMENT_PROFILE_MARKER = "deployment_profile"
 
 MOCK_ORDER_SEEDS = [
     ("A1001", "已发货", "2026-11-26T08:00:00Z"),
@@ -177,10 +220,23 @@ def write_transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         conn.execute("COMMIT")
 
 
+def _upgrade_ticket_columns(conn: sqlite3.Connection) -> None:
+    """Add post-MVP ticket columns and their index inside one transaction."""
+    with write_transaction(conn):
+        existing = {
+            row["name"] for row in conn.execute("PRAGMA table_info(tickets)")
+        }
+        for column, statement in _TICKET_COLUMN_UPGRADES:
+            if column not in existing:
+                conn.execute(statement)
+        conn.execute(_VERIFIED_EMAIL_INDEX_SQL)
+
+
 def init_db(db_path: str | Path) -> None:
     """Create schema tables and idempotently seed departments and sandbox fixtures."""
     with closing(open_connection(db_path)) as conn:
         conn.executescript(SCHEMA_SQL)
+        _upgrade_ticket_columns(conn)
         with write_transaction(conn):
             conn.executemany(
                 """
@@ -202,4 +258,32 @@ def init_db(db_path: str | Path) -> None:
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 MOCK_PAYMENT_SEEDS,
+            )
+
+
+def ensure_deployment_profile(db_path: str | Path, auth_mode: str) -> None:
+    """Bind the database to one profile and reject serving it under another."""
+    with closing(open_connection(db_path)) as conn:
+        with write_transaction(conn):
+            row = conn.execute(
+                "SELECT value FROM app_metadata WHERE key = ?",
+                (DEPLOYMENT_PROFILE_MARKER,),
+            ).fetchone()
+            if row is None:
+                conn.execute(
+                    "INSERT INTO app_metadata (key, value) VALUES (?, ?)",
+                    (DEPLOYMENT_PROFILE_MARKER, auth_mode),
+                )
+                return
+            stored = row["value"]
+            if stored == auth_mode:
+                return
+            if stored == "demo" and auth_mode == "enterprise":
+                conn.execute(
+                    "UPDATE app_metadata SET value = ? WHERE key = ?",
+                    ("enterprise", DEPLOYMENT_PROFILE_MARKER),
+                )
+                return
+            raise StartupConfigurationError(
+                "Deployment profile does not match the configured auth mode"
             )

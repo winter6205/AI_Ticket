@@ -41,3 +41,21 @@ class InvalidOrderSelectionError(ValidationError):
     """Raised when confirmed_order_id is outside detected candidates."""
 
     status_code = 422
+
+
+class UnauthenticatedError(DomainError):
+    """Raised when an endpoint requires a signed-in staff session."""
+
+    status_code = 401
+
+
+class ForbiddenError(DomainError):
+    """Raised when a signed-in identity lacks the required role or origin."""
+
+    status_code = 403
+
+
+class StartupConfigurationError(DomainError):
+    """Raised when persisted deployment state conflicts with the configured mode."""
+
+    status_code = 500

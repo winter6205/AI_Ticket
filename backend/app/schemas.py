@@ -3,7 +3,6 @@
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from email_validator import EmailNotValidError, validate_email
 from pydantic import (
     BaseModel,
     BeforeValidator,
@@ -13,28 +12,12 @@ from pydantic import (
     field_validator,
 )
 
-
-def _validate_normalized_email(value: Any) -> str:
-    if not isinstance(value, str):
-        raise ValueError("customer_email must be a string")
-    trimmed = value.strip()
-    try:
-        info = validate_email(
-            trimmed,
-            check_deliverability=False,
-            test_environment=True,
-        )
-    except EmailNotValidError as exc:
-        raise ValueError(str(exc)) from exc
-    normalized = info.normalized.lower()
-    if len(normalized) < 5 or len(normalized) > 128:
-        raise ValueError("customer_email must be between 5 and 128 characters")
-    return normalized
+from app.emails import normalize_email
 
 
 NormalizedEmail = Annotated[
     str,
-    BeforeValidator(_validate_normalized_email),
+    BeforeValidator(normalize_email),
     WithJsonSchema({"type": "string", "format": "email"}),
 ]
 
@@ -251,6 +234,8 @@ class AdminTicketDetail(BaseModel):
     submission_id: str
     customer_name: str
     customer_email: str
+    verified_email: str | None
+    email_verified_at: str | None
     description: str
     submitted_order_id: str | None
     effective_order_id: str | None
@@ -320,6 +305,41 @@ class RetryNotificationRequest(BaseModel):
 
     confirm_unknown: bool = False
     expected_attempt_id: int | None = None
+
+
+class EmailVerificationRequest(BaseModel):
+    """One-time mailbox verification token submitted by the customer."""
+
+    token: str = Field(min_length=1, max_length=512)
+
+
+class EmailVerificationResponse(BaseModel):
+    """Verification outcome for a submitted one-time token."""
+
+    status: Literal["verified", "already_verified"]
+
+
+class VerificationResendRequest(BaseModel):
+    """Customer request to reissue a verification mail for one ticket."""
+
+    ticket_no: str
+    email: NormalizedEmail
+
+    @field_validator("ticket_no", mode="before")
+    @classmethod
+    def _validate_ticket_no(cls, value: Any) -> str:
+        if not isinstance(value, str):
+            raise ValueError("ticket_no must be a string")
+        trimmed = value.strip()
+        if not trimmed or len(trimmed) > 64:
+            raise ValueError("ticket_no must be between 1 and 64 characters")
+        return trimmed
+
+
+class VerificationResendResponse(BaseModel):
+    """Resend outcome, with a new mail issued only for the sent status."""
+
+    status: Literal["sent", "already_verified"]
 
 
 class HealthResponse(BaseModel):
