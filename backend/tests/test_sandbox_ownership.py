@@ -23,33 +23,6 @@ def _initialize(db_path: str, owners: dict[str, str]) -> None:
             initialize(conn, owners)
 
 
-def _seed_minimal_sandbox(db_path: str) -> None:
-    with closing(open_connection(db_path)) as conn:
-        conn.executescript(
-            """
-            CREATE TABLE mock_orders (
-                order_id TEXT PRIMARY KEY,
-                status TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-            CREATE TABLE mock_payments (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                order_id TEXT NOT NULL,
-                amount_cents INTEGER NOT NULL,
-                currency TEXT NOT NULL,
-                status TEXT NOT NULL,
-                paid_at TEXT NOT NULL
-            );
-            INSERT INTO mock_orders (order_id, status, updated_at) VALUES
-                ('A1001', '已发货', '2026-11-27T00:00:00Z'),
-                ('A1002', '待发货', '2026-11-27T00:00:00Z');
-            INSERT INTO mock_payments (id, order_id, amount_cents, currency, status, paid_at) VALUES
-                (1, 'A1002', 29900, 'CNY', 'SUCCESS', '2026-11-27T00:00:01Z'),
-                (2, 'A1002', 29900, 'CNY', 'SUCCESS', '2026-11-27T00:00:02Z');
-            """
-        )
-
-
 def _ownership_table_name(conn: sqlite3.Connection) -> str | None:
     row = conn.execute(
         "SELECT name FROM sqlite_master "
@@ -77,7 +50,7 @@ class TestSandboxOwnership(unittest.TestCase):
     def test_initialize_normalizes_and_authorizes_both_owned_reads(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = str(Path(tmpdir) / "sandbox.db")
-            _seed_minimal_sandbox(db_path)
+            init_db(db_path)
             _initialize(db_path, {" a1002 ": " Alice@Example.Test "})
 
             with closing(open_connection(db_path)) as conn:
@@ -104,7 +77,7 @@ class TestSandboxOwnership(unittest.TestCase):
     def test_initialize_creates_its_table_and_distinguishes_denial_from_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = str(Path(tmpdir) / "sandbox.db")
-            _seed_minimal_sandbox(db_path)
+            init_db(db_path)
             with closing(open_connection(db_path)) as conn:
                 self.assertIsNone(_ownership_table_name(conn))
 
@@ -143,6 +116,29 @@ class TestSandboxOwnership(unittest.TestCase):
             )
             with self.assertRaises(sqlite3.OperationalError):
                 failing.query_order("A1002")
+
+    def test_initialize_stores_canonical_mailbox_and_matches_equivalent_claim(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "sandbox.db")
+            init_db(db_path)
+            _initialize(db_path, {"A1002": "user@xn--fsqu00a.xn--0zwm56d"})
+
+            with closing(open_connection(db_path)) as conn:
+                self.assertEqual(fetch_owner_email(conn, "A1002"), "user@例子.测试")
+
+            ctx = ToolExecutionContext(
+                ticket_id=1,
+                ticket_no="TKT-1",
+                customer_email="free-text@example.test",
+                enforce_ownership=True,
+                effective_order_id="A1002",
+                verified_owner_email="USER@例子.测试",
+            )
+            executor = RunToolExecutor(db_path=db_path, context=ctx)
+            self.assertEqual(
+                executor.query_order("A1002"),
+                {"exists": True, "order_id": "A1002", "status": "待发货"},
+            )
 
     def test_initialize_reconciles_grants_and_empty_mapping_clears_all(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

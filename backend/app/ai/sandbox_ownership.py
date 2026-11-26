@@ -29,6 +29,14 @@ def normalize_mailbox(value: object) -> str | None:
     return normalized or None
 
 
+def normalize_order_id(value: object) -> str | None:
+    """Return a stripped uppercase fixture order ID, or None when it is invalid."""
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().upper()
+    return normalized if _ORDER_ID_PATTERN.fullmatch(normalized) else None
+
+
 def initialize(conn: sqlite3.Connection, owners: Mapping[str, str]) -> None:
     """Validate and replace all order-to-owner grants inside the caller's transaction."""
     conn.execute(_CREATE_TABLE_SQL)
@@ -43,17 +51,38 @@ def initialize(conn: sqlite3.Connection, owners: Mapping[str, str]) -> None:
 
 def fetch_owner_email(conn: sqlite3.Connection, order_id: str) -> str | None:
     """Return the stored normalized owner mailbox for one order, or None when unmapped."""
+    normalized = normalize_order_id(order_id)
+    if normalized is None:
+        return None
     row = conn.execute(
         "SELECT owner_email FROM sandbox_order_owners WHERE order_id = ?",
-        (order_id.strip().upper(),),
+        (normalized,),
     ).fetchone()
     return None if row is None else str(row[0])
+
+
+def order_is_owned_by(conn: sqlite3.Connection, order_id: str, owner_email: object) -> bool:
+    """Return whether the order exists and its stored grant matches the mailbox."""
+    normalized_order = normalize_order_id(order_id)
+    normalized_owner = normalize_mailbox(owner_email)
+    if normalized_order is None or normalized_owner is None:
+        return False
+    row = conn.execute(
+        """
+        SELECT 1
+        FROM sandbox_order_owners AS grants
+        JOIN mock_orders AS orders ON orders.order_id = grants.order_id
+        WHERE grants.order_id = ? AND grants.owner_email = ?
+        """,
+        (normalized_order, normalized_owner),
+    ).fetchone()
+    return row is not None
 
 
 def _validate_owners(conn: sqlite3.Connection, owners: Mapping[str, str]) -> dict[str, str]:
     normalized: dict[str, str] = {}
     for raw_order_id, raw_owner in owners.items():
-        order_id = _normalize_order_id(raw_order_id)
+        order_id = normalize_order_id(raw_order_id)
         if order_id is None:
             raise SandboxOwnershipConfigError(f"Invalid sandbox order ID: {raw_order_id!r}")
         if order_id in normalized:
@@ -68,24 +97,17 @@ def _validate_owners(conn: sqlite3.Connection, owners: Mapping[str, str]) -> dic
     return normalized
 
 
-def _normalize_order_id(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    normalized = value.strip().upper()
-    return normalized if _ORDER_ID_PATTERN.fullmatch(normalized) else None
-
-
 def _validated_owner(order_id: str, value: object) -> str:
     normalized = normalize_mailbox(value)
     if normalized is None:
         raise SandboxOwnershipConfigError(f"Invalid owner email for sandbox order: {order_id}")
     try:
-        validate_email(normalized, check_deliverability=False, test_environment=True)
+        info = validate_email(normalized, check_deliverability=False, test_environment=True)
     except EmailNotValidError as exc:
         raise SandboxOwnershipConfigError(
             f"Invalid owner email for sandbox order: {order_id}"
         ) from exc
-    return normalized
+    return info.normalized.lower()
 
 
 def _known_order_ids(conn: sqlite3.Connection) -> set[str]:

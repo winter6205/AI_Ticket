@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from contextlib import closing
 import json
-import sqlite3
 import tempfile
 import time
 import unittest
@@ -29,6 +28,8 @@ from app.config import Settings
 from app.constants import AI_CATEGORIES, AI_PRIORITIES
 from app.db import open_connection, write_transaction
 from app.seams import AnalysisRequest, AnalyzerSeam, ToolCallRecord
+
+_DENIAL = {"denied": True, "reason": "Order access denied"}
 
 
 def _seed_sandbox_db(db_path: str) -> None:
@@ -188,15 +189,12 @@ class TestToolsAndPolicy(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = str(Path(tmpdir) / "test.db")
             _seed_sandbox_db(db_path)
-            conn = sqlite3.connect(db_path)
-            try:
-                conn.execute(
-                    "INSERT INTO mock_payments (order_id, amount_cents, currency, status, paid_at) "
-                    "VALUES ('A1001', 19900, 'CNY', 'FAILED', '2026-11-26T08:02:00Z')"
-                )
-                conn.commit()
-            finally:
-                conn.close()
+            with closing(open_connection(db_path)) as conn:
+                with write_transaction(conn):
+                    conn.execute(
+                        "INSERT INTO mock_payments (order_id, amount_cents, currency, status, paid_at) "
+                        "VALUES ('A1001', 19900, 'CNY', 'FAILED', '2026-11-26T08:02:00Z')"
+                    )
 
             ctx = ToolExecutionContext(ticket_id=1, ticket_no="TKT-1", customer_email="a@b.test")
             executor = RunToolExecutor(db_path=db_path, context=ctx)
@@ -241,28 +239,22 @@ class TestToolsAndPolicy(unittest.TestCase):
             )
             executor2 = RunToolExecutor(db_path=db_path, context=ctx2)
             self.assertTrue(executor2.query_order("a1001")["exists"])
-            self.assertEqual(
-                executor2.query_order("A1002"),
-                {"denied": True, "reason": "Order access denied"},
-            )
+            self.assertEqual(executor2.query_order("A1002"), _DENIAL)
 
     def test_strict_denials_are_equivalent_across_missing_or_mismatched_ownership(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = str(Path(tmpdir) / "test.db")
             _seed_sandbox_db(db_path)
-            conn = sqlite3.connect(db_path)
-            try:
-                conn.execute(
-                    "INSERT INTO mock_orders (order_id, status, updated_at) "
-                    "VALUES ('A1003', '待发货', '2026-11-26T09:00:00Z')"
-                )
-                conn.execute(
-                    "INSERT INTO mock_payments (order_id, amount_cents, currency, status, paid_at) "
-                    "VALUES ('A1003', 9900, 'CNY', 'SUCCESS', '2026-11-26T09:01:00Z')"
-                )
-                conn.commit()
-            finally:
-                conn.close()
+            with closing(open_connection(db_path)) as conn:
+                with write_transaction(conn):
+                    conn.execute(
+                        "INSERT INTO mock_orders (order_id, status, updated_at) "
+                        "VALUES ('A1003', '待发货', '2026-11-26T09:00:00Z')"
+                    )
+                    conn.execute(
+                        "INSERT INTO mock_payments (order_id, amount_cents, currency, status, paid_at) "
+                        "VALUES ('A1003', 9900, 'CNY', 'SUCCESS', '2026-11-26T09:01:00Z')"
+                    )
             _set_ownership(
                 db_path,
                 {
@@ -271,14 +263,11 @@ class TestToolsAndPolicy(unittest.TestCase):
                     "A1003": "alice@example.test",
                 },
             )
-            conn = sqlite3.connect(db_path)
-            try:
-                conn.execute("DELETE FROM mock_orders WHERE order_id = 'A1003'")
-                conn.commit()
-            finally:
-                conn.close()
+            with closing(open_connection(db_path)) as conn:
+                with write_transaction(conn):
+                    conn.execute("DELETE FROM mock_orders WHERE order_id = 'A1003'")
 
-            denial = {"denied": True, "reason": "Order access denied"}
+            denial = _DENIAL
             cases: list[tuple[str, dict[str, Any], str, str]] = [
                 (
                     "absent verified claim keeps free-text email unused",
@@ -373,10 +362,7 @@ class TestToolsAndPolicy(unittest.TestCase):
                 verified_owner_email="operator@example.test",
             )
             foreign = RunToolExecutor(db_path=db_path, context=foreign_ctx)
-            self.assertEqual(
-                foreign.query_order("A1002"),
-                {"denied": True, "reason": "Order access denied"},
-            )
+            self.assertEqual(foreign.query_order("A1002"), _DENIAL)
 
     def test_revoked_mapping_between_calls_denies_instead_of_cache_reuse(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -396,16 +382,13 @@ class TestToolsAndPolicy(unittest.TestCase):
             first = executor.query_payment("A1002")
             self.assertEqual(first["successful_payment_count"], 2)
 
-            conn = sqlite3.connect(db_path)
-            try:
-                conn.execute("DELETE FROM mock_payments WHERE order_id = 'A1002'")
-                conn.commit()
-            finally:
-                conn.close()
+            with closing(open_connection(db_path)) as conn:
+                with write_transaction(conn):
+                    conn.execute("DELETE FROM mock_payments WHERE order_id = 'A1002'")
             self.assertEqual(executor.query_payment(" a1002 "), first)
 
             _set_ownership(db_path, {})
-            denial = {"denied": True, "reason": "Order access denied"}
+            denial = _DENIAL
             self.assertEqual(executor.query_payment("A1002"), denial)
             self.assertEqual(executor.records[-1].result, denial)
             self.assertEqual(executor.query_payment("A1002"), denial)
@@ -421,12 +404,9 @@ class TestToolsAndPolicy(unittest.TestCase):
             self.assertTrue(first["exists"])
 
             # Drop table to prove calls 2..6 reuse same-run cache rather than hitting SQLite
-            conn = sqlite3.connect(db_path)
-            try:
-                conn.execute("DROP TABLE mock_orders")
-                conn.commit()
-            finally:
-                conn.close()
+            with closing(open_connection(db_path)) as conn:
+                with write_transaction(conn):
+                    conn.execute("DROP TABLE mock_orders")
 
             for _ in range(5):
                 cached = executor.query_order(" a1001 ")
@@ -874,7 +854,7 @@ class TestLangGraphAnalyzerAdapter(unittest.TestCase):
             )
             outcome = adapter.analyze(req)
 
-            denial = {"denied": True, "reason": "Order access denied"}
+            denial = _DENIAL
             self.assertTrue(outcome.succeeded)
             self.assertEqual(outcome.priority, "中")
             self.assertIn("人工", outcome.suggestion or "")
@@ -901,12 +881,9 @@ class TestLangGraphAnalyzerAdapter(unittest.TestCase):
             persisted: list[ToolCallRecord] = []
 
             def _drop_ownership_then_query_order(_messages: list[Any]) -> AIMessage:
-                conn = sqlite3.connect(db_path)
-                try:
-                    conn.execute("DROP TABLE sandbox_order_owners")
-                    conn.commit()
-                finally:
-                    conn.close()
+                with closing(open_connection(db_path)) as conn:
+                    with write_transaction(conn):
+                        conn.execute("DROP TABLE sandbox_order_owners")
                 return AIMessage(
                     content="",
                     tool_calls=[
