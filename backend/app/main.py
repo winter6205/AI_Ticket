@@ -29,6 +29,7 @@ from app.schemas import (
     EmailVerificationRequest,
     EmailVerificationResponse,
     HealthResponse,
+    PublicConfigResponse,
     PublicTicketView,
     RetryNotificationRequest,
     TicketCreateRequest,
@@ -118,36 +119,8 @@ def _wire_enterprise_auth(app: FastAPI, settings: Settings) -> None:
     )
 
 
-def create_app(
-    settings: Settings | None = None,
-    analyzer: AnalyzerSeam | None = None,
-    notifier: NotifierSeam | None = None,
-    mailer: MailerSeam | None = None,
-) -> FastAPI:
-    """Create the FastAPI app with optional settings, seams, and mailer injection."""
-    resolved_settings = settings or Settings()
-
-    @asynccontextmanager
-    async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
-        _init_engine(fastapi_app, resolved_settings, analyzer, notifier, mailer)
-        yield
-
-    fastapi_app = FastAPI(
-        title="AI Ticket Backend",
-        version="0.1.0",
-        lifespan=lifespan,
-    )
-    fastapi_app.state.factory_overrides = {
-        "settings": resolved_settings,
-        "analyzer": analyzer,
-        "notifier": notifier,
-        "mailer": mailer,
-    }
-    fastapi_app.state.settings = resolved_settings
-    if resolved_settings.auth_mode == "enterprise":
-        _wire_enterprise_auth(fastapi_app, resolved_settings)
-
-    @fastapi_app.exception_handler(DomainError)
+def _register_exception_handler(app: FastAPI, settings: Settings) -> None:
+    @app.exception_handler(DomainError)
     async def handle_domain_error(
         request: Request, exc: DomainError
     ) -> JSONResponse:
@@ -160,11 +133,17 @@ def create_app(
             content={"detail": redact_secrets(exc.detail, secrets)},
         )
 
-    @fastapi_app.get("/api/health", response_model=HealthResponse)
+
+def _register_public_routes(app: FastAPI) -> None:
+    @app.get("/api/health", response_model=HealthResponse)
     def health(request: Request) -> HealthResponse:
         return _get_engine(request).health_check()
 
-    @fastapi_app.post(
+    @app.get("/api/config", response_model=PublicConfigResponse)
+    def public_config(request: Request) -> PublicConfigResponse:
+        return PublicConfigResponse(auth_mode=request.app.state.settings.auth_mode)
+
+    @app.post(
         "/api/public/tickets",
         response_model=PublicTicketView,
         status_code=status.HTTP_201_CREATED,
@@ -178,7 +157,7 @@ def create_app(
             content=receipt.model_dump(),
         )
 
-    @fastapi_app.get(
+    @app.get(
         "/api/public/tickets/lookup",
         response_model=PublicTicketView,
     )
@@ -189,44 +168,44 @@ def create_app(
     ) -> PublicTicketView:
         return _get_engine(request).lookup_public_ticket(ticket_no, email)
 
-    if resolved_settings.auth_mode == "enterprise":
 
-        @fastapi_app.post(
-            "/api/public/tickets/verify-email",
-            response_model=EmailVerificationResponse,
-        )
-        def verify_public_email(
-            payload: EmailVerificationRequest, request: Request
-        ) -> EmailVerificationResponse:
-            return EmailVerificationResponse(
-                status=_get_engine(request).verify_email(payload.token)
-            )
-
-        @fastapi_app.post(
-            "/api/public/tickets/verification/resend",
-            response_model=VerificationResendResponse,
-            status_code=status.HTTP_202_ACCEPTED,
-        )
-        def resend_public_verification(
-            payload: VerificationResendRequest, request: Request
-        ) -> JSONResponse:
-            result = _get_engine(request).resend_verification(
-                payload.ticket_no, str(payload.email)
-            )
-            response_status = (
-                status.HTTP_202_ACCEPTED
-                if result == VERIFICATION_STATUS_SENT
-                else status.HTTP_200_OK
-            )
-            return JSONResponse(
-                status_code=response_status, content={"status": result}
-            )
-
-    admin_router = APIRouter(
-        prefix="/api/admin", dependencies=[Depends(require_operator)]
+def _register_verification_routes(app: FastAPI) -> None:
+    @app.post(
+        "/api/public/tickets/verify-email",
+        response_model=EmailVerificationResponse,
     )
+    def verify_public_email(
+        payload: EmailVerificationRequest, request: Request
+    ) -> EmailVerificationResponse:
+        return EmailVerificationResponse(
+            status=_get_engine(request).verify_email(payload.token)
+        )
 
-    @admin_router.get(
+    @app.post(
+        "/api/public/tickets/verification/resend",
+        response_model=VerificationResendResponse,
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def resend_public_verification(
+        payload: VerificationResendRequest, request: Request
+    ) -> JSONResponse:
+        result = _get_engine(request).resend_verification(
+            payload.ticket_no, str(payload.email)
+        )
+        response_status = (
+            status.HTTP_202_ACCEPTED
+            if result == VERIFICATION_STATUS_SENT
+            else status.HTTP_200_OK
+        )
+        return JSONResponse(
+            status_code=response_status, content={"status": result}
+        )
+
+
+def _build_admin_router() -> APIRouter:
+    router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_operator)])
+
+    @router.get(
         "/tickets",
         response_model=AdminTicketListResponse,
     )
@@ -246,14 +225,14 @@ def create_app(
             q=q,
         )
 
-    @admin_router.get(
+    @router.get(
         "/tickets/{ticket_no}",
         response_model=AdminTicketDetail,
     )
     def get_admin_ticket(ticket_no: str, request: Request) -> AdminTicketDetail:
         return _get_engine(request).get_admin_ticket(ticket_no)
 
-    @admin_router.patch(
+    @router.patch(
         "/tickets/{ticket_no}",
         response_model=AdminTicketDetail,
         dependencies=[Depends(require_same_origin)],
@@ -268,7 +247,7 @@ def create_app(
             ticket_no, payload, actor=_audit_actor(identity)
         )
 
-    @admin_router.post(
+    @router.post(
         "/tickets/{ticket_no}/reanalyze",
         response_model=AdminTicketDetail,
         dependencies=[Depends(require_same_origin)],
@@ -282,7 +261,7 @@ def create_app(
             ticket_no, actor=_audit_actor(identity)
         )
 
-    @admin_router.post(
+    @router.post(
         "/tickets/{ticket_no}/notifications/retry",
         response_model=AdminTicketDetail,
         dependencies=[Depends(require_same_origin)],
@@ -301,14 +280,52 @@ def create_app(
             actor=_audit_actor(identity),
         )
 
-    @admin_router.get(
+    @router.get(
         "/departments",
         response_model=list[DepartmentView],
     )
     def list_departments(request: Request) -> list[DepartmentView]:
         return _get_engine(request).list_departments()
 
-    fastapi_app.include_router(admin_router)
+    return router
+
+
+def create_app(
+    settings: Settings | None = None,
+    analyzer: AnalyzerSeam | None = None,
+    notifier: NotifierSeam | None = None,
+    mailer: MailerSeam | None = None,
+) -> FastAPI:
+    """Create the FastAPI app with optional settings, seams, and mailer injection."""
+    resolved_settings = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
+        _init_engine(fastapi_app, resolved_settings, analyzer, notifier, mailer)
+        session_store = getattr(fastapi_app.state, "session_store", None)
+        if session_store is not None:
+            session_store.purge_expired()
+        yield
+
+    fastapi_app = FastAPI(
+        title="AI Ticket Backend",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+    fastapi_app.state.factory_overrides = {
+        "settings": resolved_settings,
+        "analyzer": analyzer,
+        "notifier": notifier,
+        "mailer": mailer,
+    }
+    fastapi_app.state.settings = resolved_settings
+    if resolved_settings.auth_mode == "enterprise":
+        _wire_enterprise_auth(fastapi_app, resolved_settings)
+        _register_verification_routes(fastapi_app)
+
+    _register_exception_handler(fastapi_app, resolved_settings)
+    _register_public_routes(fastapi_app)
+    fastapi_app.include_router(_build_admin_router())
     fastapi_app.include_router(build_auth_router(resolved_settings))
 
     return fastapi_app

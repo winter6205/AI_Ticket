@@ -26,13 +26,6 @@ class Identity:
         """Return the audit actor qualified by issuer."""
         return f"{self.issuer}#{self.subject}"
 
-    @property
-    def verified_email(self) -> str | None:
-        """Return the normalized email only when the issuer verified it."""
-        if self.email_verified and self.email:
-            return self.email
-        return None
-
 
 def _claim_flag(value: Any) -> bool:
     if value is True or value == 1:

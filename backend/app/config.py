@@ -142,37 +142,43 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_auth_profile(self) -> "Settings":
+        self._normalize_urls()
+        self._require_enterprise_settings()
+        self._require_smtp_settings()
+        return self
+
+    def _normalize_urls(self) -> None:
         if self.public_origin:
             self.public_origin = _normalize_public_origin(self.public_origin)
         if self.oidc_issuer:
             _validate_issuer(self.oidc_issuer)
-        if self.auth_mode == "enterprise":
-            required = {
-                "oidc_issuer": self.oidc_issuer,
-                "oidc_client_id": self.oidc_client_id,
-                "oidc_client_secret": self.oidc_client_secret,
-                "oidc_staff_group": self.oidc_staff_group,
-                "public_origin": self.public_origin,
-                "oidc_session_secret": self.oidc_session_secret,
-            }
-            missing = [name for name, value in required.items() if not _is_present(value)]
-            if missing:
-                raise ValueError(
-                    f"enterprise auth requires: {', '.join(missing)}"
-                )
-            session_secret = self.oidc_session_secret.get_secret_value()
-            if len(session_secret) < 32:
-                raise ValueError(
-                    "oidc_session_secret must be at least 32 characters"
-                )
-            if "openid" not in self.oidc_scopes.split():
-                raise ValueError("oidc_scopes must include openid")
-        if self.verification_mail_mode == "smtp":
-            if not _is_present(self.smtp_host) or not _is_present(self.smtp_from):
-                raise ValueError(
-                    "smtp verification mail requires smtp_host and smtp_from"
-                )
-        return self
+
+    def _require_enterprise_settings(self) -> None:
+        if self.auth_mode != "enterprise":
+            return
+        required = {
+            "oidc_issuer": self.oidc_issuer,
+            "oidc_client_id": self.oidc_client_id,
+            "oidc_client_secret": self.oidc_client_secret,
+            "oidc_staff_group": self.oidc_staff_group,
+            "public_origin": self.public_origin,
+            "oidc_session_secret": self.oidc_session_secret,
+        }
+        missing = [name for name, value in required.items() if not _is_present(value)]
+        if missing:
+            raise ValueError(f"enterprise auth requires: {', '.join(missing)}")
+        if len(self.oidc_session_secret.get_secret_value()) < 32:
+            raise ValueError("oidc_session_secret must be at least 32 characters")
+        if "openid" not in self.oidc_scopes.split():
+            raise ValueError("oidc_scopes must include openid")
+
+    def _require_smtp_settings(self) -> None:
+        if self.verification_mail_mode != "smtp":
+            return
+        if not _is_present(self.smtp_host) or not _is_present(self.smtp_from):
+            raise ValueError(
+                "smtp verification mail requires smtp_host and smtp_from"
+            )
 
     @property
     def redirect_uri(self) -> str:

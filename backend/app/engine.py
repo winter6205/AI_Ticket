@@ -152,7 +152,6 @@ class TicketEngine:
         self._settings = settings
         self._secrets = settings.known_secrets()
         init_db(self._db_path)
-        ensure_deployment_profile(self._db_path, self._settings.auth_mode)
         if self._settings.auth_mode == "enterprise":
             # Lazy import keeps the app.ai package out of engine load time.
             from app.ai.sandbox_ownership import initialize as initialize_sandbox_ownership
@@ -162,6 +161,7 @@ class TicketEngine:
                     initialize_sandbox_ownership(
                         conn, self._settings.sandbox_order_owners
                     )
+        ensure_deployment_profile(self._db_path, self._settings.auth_mode)
 
     def recover_abandoned_work(self) -> dict[str, int]:
         """Mark interrupted analyses FAILED and in-flight claims UNKNOWN at startup."""

@@ -342,6 +342,12 @@ class VerificationResendResponse(BaseModel):
     status: Literal["sent", "already_verified"]
 
 
+class PublicConfigResponse(BaseModel):
+    """Identity-free deployment mode for customer UI decisions."""
+
+    auth_mode: Literal["demo", "enterprise"]
+
+
 class HealthResponse(BaseModel):
     """Service health response without calling external models or exposing secrets."""
 
