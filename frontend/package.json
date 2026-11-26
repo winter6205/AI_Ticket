@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/lib/orderParser.test.ts"
+    "test": "node --test src/lib/orderParser.test.ts src/lib/navigation.test.ts"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
