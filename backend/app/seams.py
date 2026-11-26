@@ -40,6 +40,8 @@ class AnalysisRequest:
     order_candidates: list[str]
     deadline_seconds: float
     on_tool_call: Callable[[ToolCallRecord], None] | None = None
+    enforce_order_ownership: bool = False
+    verified_owner_email: str | None = None
 
 
 @dataclass
