@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { AuthSessionProvider } from "@/components/AuthSessionProvider";
 import { TopNav } from "@/components/TopNav";
 
 export const metadata: Metadata = {
@@ -15,10 +16,12 @@ export default function RootLayout({
   return (
     <html lang="zh-CN">
       <body className="min-h-screen bg-porcelain font-sans text-ink-primary antialiased">
-        <TopNav />
-        <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-          {children}
-        </main>
+        <AuthSessionProvider>
+          <TopNav />
+          <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+            {children}
+          </main>
+        </AuthSessionProvider>
       </body>
     </html>
   );

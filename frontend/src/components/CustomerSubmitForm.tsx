@@ -7,6 +7,7 @@ import {
   Copy,
   FileCheck2,
   Loader2,
+  MailCheck,
   RefreshCw,
   RotateCcw,
   Send,
@@ -17,11 +18,13 @@ import {
   ApiError,
   createPublicTicket,
   generateSubmissionId,
+  resendVerification,
 } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { extractOrderCandidates } from "@/lib/orderParser";
 import type { CreateTicketPayload, PublicTicketView } from "@/lib/types";
 import { StatusBadge } from "./Badges";
+import { useAuthSession } from "./AuthSessionProvider";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -31,11 +34,20 @@ interface ReceiptState {
   replayed: boolean;
 }
 
+interface ResendNotice {
+  ticketNo: string;
+  kind: "success" | "error";
+  text: string;
+}
+
 interface CustomerSubmitFormProps {
   onGoToLookup: (ticketNo: string, email: string) => void;
 }
 
 export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
+  const { session } = useAuthSession();
+  const isEnterprise = session?.auth_mode === "enterprise";
+
   const [submissionId, setSubmissionId] = useState<string>("");
   const [customerName, setCustomerName] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
@@ -50,6 +62,8 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
   const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ReceiptState | null>(null);
   const [copied, setCopied] = useState(false);
+  const [isResending, setIsResending] = useState(false);
+  const [resendNotice, setResendNotice] = useState<ResendNotice | null>(null);
 
   const candidates = useMemo(
     () => extractOrderCandidates(orderId, description),
@@ -167,6 +181,7 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
     setFormError(null);
     setReceipt(null);
     setCopied(false);
+    setResendNotice(null);
     setConfirmedOrderId(null);
     setSubmissionId(generateSubmissionId());
   }
@@ -186,6 +201,44 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
       setTimeout(() => setCopied(false), 2000);
     } catch {
       // EXIT: Clipboard API unavailable in non-secure context; ignore copy feedback.
+    }
+  }
+
+  async function handleResendVerification() {
+    if (!receipt || isResending) {
+      return;
+    }
+    const ticketNo = receipt.ticket.ticket_no;
+    setIsResending(true);
+    setResendNotice(null);
+    try {
+      const result = await resendVerification(ticketNo, receipt.submittedEmail);
+      setResendNotice({
+        ticketNo,
+        kind: "success",
+        text:
+          result.status === "already_verified"
+            ? "该邮箱已完成验证，无需重复发送。"
+            : "验证邮件已重新发送，请查收。",
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 429) {
+        setResendNotice({
+          ticketNo,
+          kind: "error",
+          text: "验证邮件发送过于频繁，请稍后再试。",
+        });
+      } else if (err instanceof ApiError) {
+        setResendNotice({ ticketNo, kind: "error", text: err.detail });
+      } else {
+        setResendNotice({
+          ticketNo,
+          kind: "error",
+          text: "验证邮件发送失败，请稍后重试。",
+        });
+      }
+    } finally {
+      setIsResending(false);
     }
   }
 
@@ -267,6 +320,53 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
           温馨提示：请妥善保存上方<strong>工单编号</strong>与<strong>联系邮箱</strong>
           ，您可随时切换至「查询工单进度」查看处理状态与工作人员回复。
         </div>
+
+        {isEnterprise && (
+          <div className="mt-5 rounded-xl border border-hairline bg-stonewash/50 p-4">
+            <div className="flex items-start gap-2.5">
+              <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-celadon" />
+              <div className="flex-1">
+                <p className="text-sm font-medium text-ink-primary">
+                  请验证您的联系邮箱
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                  我们已向{" "}
+                  <span className="font-medium text-ink-primary">
+                    {submittedEmail}
+                  </span>{" "}
+                  发送验证邮件。点击邮件中的链接并确认后，客服重新分析此工单时才能读取该邮箱名下的订单与支付信息；未完成验证前这些信息不可用。
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleResendVerification}
+                    disabled={isResending}
+                    className="btn-secondary py-1.5 text-xs"
+                  >
+                    {isResending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    <span>重发验证邮件</span>
+                  </button>
+                  {resendNotice?.ticketNo === ticket.ticket_no && (
+                    <span
+                      role={resendNotice.kind === "error" ? "alert" : "status"}
+                      className={`text-xs ${
+                        resendNotice.kind === "error"
+                          ? "text-[#9B3B33]"
+                          : "text-[#3B6757]"
+                      }`}
+                    >
+                      {resendNotice.text}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-hairline pt-5">
           <button

@@ -2,12 +2,15 @@ import type {
   AdminTicketDetail,
   AdminTicketFilters,
   AdminTicketListResponse,
+  AuthSession,
   CreateTicketPayload,
   CreateTicketResult,
   Department,
+  EmailVerificationResult,
   PatchTicketPayload,
   PublicTicketView,
   RetryNotificationPayload,
+  VerificationResendResult,
 } from "./types";
 
 const AMBIGUOUS_GATEWAY_STATUSES = new Set([502, 503, 504]);
@@ -236,6 +239,44 @@ export async function retryTicketNotification(
     {
       method: "POST",
       body: JSON.stringify(payload),
+    },
+  );
+  return data;
+}
+
+export async function fetchAuthSession(): Promise<AuthSession> {
+  const { data } = await requestJson<AuthSession>("/api/auth/session", {
+    method: "GET",
+  });
+  return data;
+}
+
+export async function logoutStaff(): Promise<void> {
+  await requestJson<null>("/api/auth/logout", { method: "POST" });
+}
+
+export async function verifyEmailToken(
+  token: string,
+): Promise<EmailVerificationResult> {
+  const { data } = await requestJson<EmailVerificationResult>(
+    "/api/public/tickets/verify-email",
+    {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    },
+  );
+  return data;
+}
+
+export async function resendVerification(
+  ticketNo: string,
+  email: string,
+): Promise<VerificationResendResult> {
+  const { data } = await requestJson<VerificationResendResult>(
+    "/api/public/tickets/verification/resend",
+    {
+      method: "POST",
+      body: JSON.stringify({ ticket_no: ticketNo.trim(), email: email.trim() }),
     },
   );
   return data;

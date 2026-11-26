@@ -4,6 +4,29 @@ export type AnalysisStatus = "PENDING" | "SUCCEEDED" | "FAILED";
 export type NotificationStatus = "NONE" | "SENDING" | "SENT" | "FAILED" | "UNKNOWN";
 export type OrderSource = "NONE" | "FIELD" | "BODY" | "CONFIRMED" | "AMBIGUOUS";
 
+export type AuthMode = "demo" | "enterprise";
+export type StaffRole = "operator" | "customer";
+
+export interface AuthSession {
+  auth_mode: AuthMode;
+  authenticated: boolean;
+  role: StaffRole | null;
+  email: string | null;
+  display_name: string | null;
+}
+
+export type EmailVerificationStatus = "verified" | "already_verified";
+
+export interface EmailVerificationResult {
+  status: EmailVerificationStatus;
+}
+
+export type VerificationResendStatus = "sent" | "already_verified";
+
+export interface VerificationResendResult {
+  status: VerificationResendStatus;
+}
+
 export interface PublicTicketView {
   ticket_no: string;
   customer_name: string;
@@ -125,6 +148,8 @@ export interface TicketEvent {
 }
 
 export interface AdminTicketDetail extends AdminTicketListItem {
+  verified_email: string | null;
+  email_verified_at: string | null;
   order_candidates: string[];
   ai_suggestion: string | null;
   latest_run_id: number | null;
