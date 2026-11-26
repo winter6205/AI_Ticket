@@ -140,6 +140,20 @@ class TestSandboxOwnership(unittest.TestCase):
                 {"exists": True, "order_id": "A1002", "status": "待发货"},
             )
 
+            punycode_ctx = ToolExecutionContext(
+                ticket_id=1,
+                ticket_no="TKT-1",
+                customer_email="free-text@example.test",
+                enforce_ownership=True,
+                effective_order_id="A1002",
+                verified_owner_email="USER@xn--fsqu00a.xn--0zwm56d",
+            )
+            punycode_executor = RunToolExecutor(db_path=db_path, context=punycode_ctx)
+            self.assertEqual(
+                punycode_executor.query_order("A1002"),
+                {"exists": True, "order_id": "A1002", "status": "待发货"},
+            )
+
     def test_initialize_reconciles_grants_and_empty_mapping_clears_all(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = str(Path(tmpdir) / "sandbox.db")

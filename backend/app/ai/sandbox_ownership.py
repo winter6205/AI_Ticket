@@ -22,11 +22,17 @@ class SandboxOwnershipConfigError(ValueError):
 
 
 def normalize_mailbox(value: object) -> str | None:
-    """Return a stripped lowercase mailbox, or None for a blank or non-string value."""
+    """Return the canonical lowercase mailbox, or None when blank, invalid, or non-string."""
     if not isinstance(value, str):
         return None
-    normalized = value.strip().lower()
-    return normalized or None
+    trimmed = value.strip().lower()
+    if not trimmed:
+        return None
+    try:
+        info = validate_email(trimmed, check_deliverability=False, test_environment=True)
+    except EmailNotValidError:
+        return None
+    return info.normalized.lower()
 
 
 def normalize_order_id(value: object) -> str | None:
@@ -101,13 +107,7 @@ def _validated_owner(order_id: str, value: object) -> str:
     normalized = normalize_mailbox(value)
     if normalized is None:
         raise SandboxOwnershipConfigError(f"Invalid owner email for sandbox order: {order_id}")
-    try:
-        info = validate_email(normalized, check_deliverability=False, test_environment=True)
-    except EmailNotValidError as exc:
-        raise SandboxOwnershipConfigError(
-            f"Invalid owner email for sandbox order: {order_id}"
-        ) from exc
-    return info.normalized.lower()
+    return normalized
 
 
 def _known_order_ids(conn: sqlite3.Connection) -> set[str]:
