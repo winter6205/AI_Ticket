@@ -1,0 +1,1325 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AI Ticket 智能工单管理与自动化系统 · 架构与产品全景 Walk-through (V1.1)</title>
+<style>
+  :root {
+    --navy: #1B365D;
+    --navy-light: #264B7F;
+    --slate: #334E68;
+    --text: #1F2933;
+    --muted: #52606D;
+    --bg: #F4F7FA;
+    --card: #FFFFFF;
+    --border: #D9E2EC;
+    --border-strong: #BCCCDC;
+    --accent: #0F609B;
+    --accent-bg: #EBF4FA;
+    --ok: #046C4E;
+    --ok-bg: #ECFDF5;
+    --warn: #B45309;
+    --warn-bg: #FFFBEB;
+    --err: #9B1C1C;
+    --err-bg: #FEF2F2;
+    --mono: "JetBrains Mono", "Fira Code", Consolas, "Courier New", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.65;
+    font-size: 14px;
+    display: flex;
+    min-height: 100vh;
+  }
+  /* Sidebar */
+  .sidebar {
+    width: 268px;
+    background: #102A43;
+    color: #D9E2EC;
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    overflow-y: auto;
+    padding: 24px 18px;
+    border-right: 1px solid #243B53;
+    z-index: 20;
+  }
+  .brand {
+    border-bottom: 1px solid #243B53;
+    padding-bottom: 16px;
+    margin-bottom: 18px;
+  }
+  .brand-code {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    color: #829AB1;
+    text-transform: uppercase;
+  }
+  .brand-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #FFFFFF;
+    margin: 4px 0 4px;
+  }
+  .brand-sub {
+    font-size: 12px;
+    color: #9FB3C8;
+  }
+  .nav-group {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #627D98;
+    margin: 18px 0 8px 10px;
+  }
+  .nav-link {
+    display: block;
+    padding: 8px 12px;
+    margin-bottom: 2px;
+    border-radius: 6px;
+    color: #BCCCDC;
+    text-decoration: none;
+    font-size: 13px;
+    transition: background 0.15s, color 0.15s;
+  }
+  .nav-link:hover, .nav-link.active {
+    background: #243B53;
+    color: #FFFFFF;
+  }
+  .nav-link.active {
+    border-left: 3px solid #62B0E8;
+    padding-left: 9px;
+    font-weight: 600;
+  }
+  .sidebar-meta {
+    margin-top: 28px;
+    padding-top: 14px;
+    border-top: 1px solid #243B53;
+    font-size: 11.5px;
+    color: #829AB1;
+    line-height: 1.6;
+  }
+
+  /* Main Container */
+  .main {
+    margin-left: 268px;
+    flex: 1;
+    padding: 32px 40px 80px;
+    max-width: 1240px;
+  }
+  .hero {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-top: 4px solid var(--navy);
+    border-radius: 8px;
+    padding: 28px 32px;
+    margin-bottom: 28px;
+  }
+  .hero-tag {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-bg);
+    padding: 3px 8px;
+    border-radius: 4px;
+    margin-bottom: 10px;
+  }
+  .hero h1 {
+    margin: 0 0 8px;
+    font-size: 24px;
+    color: var(--navy);
+    font-weight: 700;
+  }
+  .hero p {
+    margin: 0 0 18px;
+    color: var(--muted);
+    max-width: 860px;
+  }
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+  }
+  .kpi-card {
+    background: #F8FAFC;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px 14px;
+  }
+  .kpi-label { font-size: 11.5px; color: var(--muted); }
+  .kpi-val { font-size: 18px; font-weight: 700; color: var(--navy); margin-top: 2px; }
+  .kpi-note { font-size: 11.5px; color: var(--slate); margin-top: 2px; }
+
+  /* Sections */
+  section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 26px 30px;
+    margin-bottom: 24px;
+  }
+  .sec-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 12px;
+    margin-bottom: 18px;
+  }
+  .sec-header h2 {
+    margin: 0;
+    font-size: 18px;
+    color: var(--navy);
+  }
+  .sec-badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    background: #F0F4F8;
+    padding: 2px 8px;
+    border-radius: 4px;
+  }
+  h3 {
+    font-size: 14.5px;
+    color: var(--slate);
+    margin: 20px 0 10px;
+  }
+  p.lead {
+    color: var(--muted);
+    margin-top: 0;
+  }
+
+  /* Grids & Cards */
+  .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .panel {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 14px 16px;
+    background: #FBFCFE;
+  }
+  .panel-title {
+    font-weight: 700;
+    color: var(--navy);
+    margin-bottom: 6px;
+    font-size: 13.5px;
+  }
+  .redline-box {
+    border: 1px solid #F5C2C2;
+    border-left: 4px solid var(--err);
+    background: var(--err-bg);
+    border-radius: 6px;
+    padding: 14px 18px;
+    margin-top: 16px;
+  }
+  .redline-box h4 {
+    margin: 0 0 8px;
+    color: var(--err);
+    font-size: 13.5px;
+  }
+  .redline-box ul { margin: 0; padding-left: 18px; }
+  .redline-box li { margin-bottom: 4px; font-size: 13px; }
+
+  /* Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 12px 0;
+    font-size: 13px;
+  }
+  th {
+    background: var(--navy);
+    color: #FFFFFF;
+    text-align: left;
+    padding: 9px 12px;
+    font-weight: 600;
+    font-size: 12.5px;
+  }
+  td {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  tr:nth-child(even) td { background: #F8FAFC; }
+  code {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: #F0F4F8;
+    color: #102A43;
+    padding: 1px 5px;
+    border-radius: 3px;
+  }
+
+  /* Diagram container */
+  .diagram-wrap {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: #FFFFFF;
+    padding: 16px;
+    overflow-x: auto;
+    margin: 14px 0;
+  }
+  .diagram-caption {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 8px;
+    text-align: right;
+  }
+  svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+
+  /* Tabs */
+  .tabs {
+    display: flex;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 14px;
+  }
+  .tab-btn {
+    border: none;
+    background: transparent;
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    font-family: var(--sans);
+  }
+  .tab-btn.active {
+    color: var(--navy);
+    border-bottom-color: var(--navy);
+  }
+  .tab-pane { display: none; }
+  .tab-pane.active { display: block; }
+
+  /* Pills & Badges */
+  .pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    font-weight: 600;
+    font-family: var(--mono);
+  }
+  .pill-ok { background: var(--ok-bg); color: var(--ok); border: 1px solid #A7F3D0; }
+  .pill-warn { background: var(--warn-bg); color: var(--warn); border: 1px solid #FDE68A; }
+  .pill-err { background: var(--err-bg); color: var(--err); border: 1px solid #FECACA; }
+  .pill-info { background: var(--accent-bg); color: var(--accent); border: 1px solid #BAE6FD; }
+  .pill-neutral { background: #F0F4F8; color: var(--slate); border: 1px solid var(--border); }
+
+  /* Interactive Simulator */
+  .sim-box {
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    background: #F8FAFC;
+    padding: 18px;
+    margin-top: 16px;
+  }
+  .sim-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 12px 0;
+  }
+  .btn {
+    padding: 7px 13px;
+    border-radius: 5px;
+    border: 1px solid var(--border-strong);
+    background: #FFFFFF;
+    color: var(--navy);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: var(--sans);
+    transition: all 0.12s;
+  }
+  .btn:hover:not(:disabled) { background: var(--accent-bg); border-color: var(--accent); }
+  .btn.primary { background: var(--navy); color: #FFFFFF; border-color: var(--navy); }
+  .btn.primary:hover:not(:disabled) { background: var(--navy-light); }
+  .btn.active-mode { background: var(--accent); color: #FFFFFF; border-color: var(--accent); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .sim-status-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin: 12px 0;
+  }
+  .sim-stat {
+    background: #FFFFFF;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 10px 12px;
+  }
+  .sim-log {
+    background: #102A43;
+    color: #D9E2EC;
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 12px 14px;
+    border-radius: 5px;
+    max-height: 170px;
+    overflow-y: auto;
+    line-height: 1.55;
+  }
+
+  /* ADR Accordion */
+  details.adr-item {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    margin-bottom: 10px;
+    background: #FFFFFF;
+  }
+  details.adr-item summary {
+    padding: 12px 16px;
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--navy);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    list-style: none;
+  }
+  details.adr-item summary::-webkit-details-marker { display: none; }
+  details.adr-item[open] summary {
+    border-bottom: 1px solid var(--border);
+    background: #F8FAFC;
+  }
+  .adr-body {
+    padding: 14px 18px;
+    font-size: 13px;
+  }
+  .adr-body p { margin: 6px 0; }
+
+  /* Code tree */
+  pre.tree {
+    background: #102A43;
+    color: #E6F0FA;
+    font-family: var(--mono);
+    font-size: 12.2px;
+    padding: 16px 18px;
+    border-radius: 6px;
+    overflow-x: auto;
+    line-height: 1.55;
+    margin: 10px 0;
+  }
+
+  /* Checklist */
+  .check-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .check-row:last-child { border-bottom: none; }
+  .check-row input { margin-top: 3px; width: 15px; height: 15px; accent-color: var(--navy); }
+  .check-row.done label { text-decoration: line-through; color: var(--muted); }
+
+  @media (max-width: 980px) {
+    .sidebar { display: none; }
+    .main { margin-left: 0; padding: 18px; }
+    .kpi-row, .grid-2, .grid-3, .sim-status-grid { grid-template-columns: 1fr; }
+  }
+  @media print {
+    .sidebar, .sim-controls { display: none; }
+    .main { margin-left: 0; max-width: 100%; }
+    section { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-code">ARCH-WALKTHROUGH · V1.1</div>
+    <div class="brand-title">AI Ticket 智能工单系统</div>
+    <div class="brand-sub">BRD · PRD · ADR 全景拆解</div>
+  </div>
+
+  <div class="nav-group">业务与流程</div>
+  <a class="nav-link active" href="#sec-overview">1. 系统全景与商业基线</a>
+  <a class="nav-link" href="#sec-e2e-flow">2. 端到端业务流程图</a>
+  <a class="nav-link" href="#sec-ai-seq">3. AI 编排与工具调用时序</a>
+
+  <div class="nav-group">状态机与容错</div>
+  <a class="nav-link" href="#sec-notify-sm">4. 通知三态状态机与模拟</a>
+
+  <div class="nav-group">工程与契约</div>
+  <a class="nav-link" href="#sec-deploy">5. 部署拓扑与模块边界</a>
+  <a class="nav-link" href="#sec-data-api">6. 数据模型与接口契约</a>
+
+  <div class="nav-group">治理与验收</div>
+  <a class="nav-link" href="#sec-adrs">7. 核心架构决策（ADR 1–7）</a>
+  <a class="nav-link" href="#sec-qa">8. 端到端 QA 验收清单</a>
+
+  <div class="sidebar-meta">
+    技术栈：Next.js · FastAPI · LangGraph · SQLite (WAL)<br/>
+    默认模型基线：deepseek-flash (OpenAI 兼容)<br/>
+    文档日期：2026-11-26
+  </div>
+</aside>
+
+<main class="main">
+
+  <div class="hero">
+    <span class="hero-tag">SYSTEM ARCHITECTURE &amp; PRODUCT WALK-THROUGH</span>
+    <h1>AI Ticket 智能工单管理与自动化系统（V1.1）</h1>
+    <p>本文档整合商业需求（BRD）、内部开发规格（PRD）与七项核心架构决策（ADR-001 至 ADR-007），以端到端流程图、交互时序、状态机模拟及模块边界视图呈现完整工程蓝图，供研发、测试及架构评审直接对照落地。</p>
+    <div class="kpi-row">
+      <div class="kpi-card">
+        <div class="kpi-label">核心部署容器</div>
+        <div class="kpi-val">3 + 1 (可选)</div>
+        <div class="kpi-note">web · backend · feishu-mock (+ phoenix)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">后端核心领域架构</div>
+        <div class="kpi-val">1 深模块 + 2 Seam</div>
+        <div class="kpi-note">TicketEngine · Analyzer · Notifier</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">通知超时与重试策略</div>
+        <div class="kpi-val">&le; 6s / 0 重试</div>
+        <div class="kpi-note">SENT 锁定 · UNKNOWN 人工确认</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">核心架构决策与表模型</div>
+        <div class="kpi-val">7 ADR / 8 表</div>
+        <div class="kpi-note">SQLite WAL + 版本化 Run + 事件流</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SECTION 1 -->
+  <section id="sec-overview">
+    <div class="sec-header">
+      <h2>1. 系统全景与商业基线（BRD 摘要）</h2>
+      <span class="sec-badge">BRD-AITKT-2026-001</span>
+    </div>
+    <p class="lead">系统围绕“客户自助提单 -> AI 事实核查研判 -> 规则化部门派单 -> 高优可靠告警 -> 管理端协同处置 -> 客户隔离查询进度”六段闭环构建，严格区分确定性业务控制面与概率型大模型推理面。</p>
+
+    <div class="grid-3">
+      <div class="panel">
+        <div class="panel-title">分类与部门路由矩阵</div>
+        <table>
+          <thead><tr><th>AI 分类</th><th>部门</th><th>默认负责人</th></tr></thead>
+          <tbody>
+            <tr><td>技术问题</td><td>技术组</td><td>陈工</td></tr>
+            <tr><td>支付与退款</td><td>售后组</td><td>林悦</td></tr>
+            <tr><td>其他</td><td>客服组</td><td>周明</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="panel">
+        <div class="panel-title">三级优先级判定基线</div>
+        <table>
+          <thead><tr><th>级别</th><th>判定准则</th><th>告警</th></tr></thead>
+          <tbody>
+            <tr><td><span class="pill pill-err">高</span></td><td>大范围故障；工具核实重复扣款</td><td>触发</td></tr>
+            <tr><td><span class="pill pill-warn">中</span></td><td>普通物流（其他）；信息不足/单号缺失/订单不存在/默认</td><td>不发</td></tr>
+            <tr><td><span class="pill pill-neutral">低</span></td><td>普通产品咨询（不编造价格）</td><td>不发</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="panel">
+        <div class="panel-title">沙箱只读基准数据集</div>
+        <table>
+          <thead><tr><th>单号</th><th>订单状态</th><th>支付记录</th></tr></thead>
+          <tbody>
+            <tr><td><code>A1001</code></td><td>已发货</td><td>1 笔成功，¥199</td></tr>
+            <tr><td><code>A1002</code></td><td>待发货</td><td>2 笔成功，各 ¥299</td></tr>
+            <tr><td><code>A9999</code></td><td>—</td><td>返回“订单不存在”</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="redline-box">
+      <h4>系统级强制合规红线（不可违背不变量）</h4>
+      <ul>
+        <li><strong>真实模型推理：</strong>严禁以硬编码分支或假数据冒充大语言模型分析输出。</li>
+        <li><strong>严格事实核验：</strong>严禁编造订单状态、支付记录、折扣价格，严禁声称“已完成退款”。</li>
+        <li><strong>凭证后端隔离：</strong>模型 API Key 仅通过后端环境变量注入，源码与前端构建产物零密钥。</li>
+        <li><strong>告警绝对防重：</strong>同一工单的紧急通知一旦确认为 <code>SENT</code>，后续重析或重试均严禁再次发送。</li>
+        <li><strong>视角隔离与持久化：</strong>客户查询仅凭单号+邮箱匹配并由服务端强裁剪内部字段；重启容器零数据丢失。</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- SECTION 2 -->
+  <section id="sec-e2e-flow">
+    <div class="sec-header">
+      <h2>2. 端到端核心业务流程图</h2>
+      <span class="sec-badge">E2E WORKFLOW</span>
+    </div>
+    <p class="lead">展示工单从客户提交到最终闭环的完整控制路径，重点标明“订单号冲突前置确认”、“先落库抗断线”、“告警三态幂等门控”与“客户视角服务端裁剪”四个关键防线。</p>
+
+    <div class="diagram-wrap">
+      <svg viewBox="0 0 1080 500" width="1080" height="500" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, BlinkMacSystemFont, 'Microsoft YaHei', sans-serif">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#334E68"/>
+          </marker>
+          <marker id="arr-err" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#9B1C1C"/>
+          </marker>
+          <marker id="arr-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#046C4E"/>
+          </marker>
+        </defs>
+
+        <!-- Swimlane Backgrounds -->
+        <rect x="8" y="10" width="1064" height="106" rx="6" fill="#F8FAFC" stroke="#D9E2EC"/>
+        <text x="20" y="32" font-size="11.5" font-weight="700" fill="#0F609B">用户端 (Next.js /)</text>
+
+        <rect x="8" y="128" width="1064" height="226" rx="6" fill="#FBFCFE" stroke="#D9E2EC"/>
+        <text x="20" y="150" font-size="11.5" font-weight="700" fill="#1B365D">核心后端引擎 (FastAPI · TicketEngine · LangGraph · SQLite WAL)</text>
+
+        <rect x="8" y="366" width="1064" height="122" rx="6" fill="#F8FAFC" stroke="#D9E2EC"/>
+        <text x="20" y="388" font-size="11.5" font-weight="700" fill="#334E68">管理端 (/admin) 与外部通知网关 (feishu-mock :9000 / 飞书)</text>
+
+        <!-- Lane 1 Nodes -->
+        <rect x="30" y="46" width="150" height="52" rx="6" fill="#FFFFFF" stroke="#0F609B" stroke-width="1.5"/>
+        <text x="105" y="68" text-anchor="middle" font-size="12" font-weight="700" fill="#1B365D">1. 提交工单表单</text>
+        <text x="105" y="86" text-anchor="middle" font-size="10.5" fill="#52606D">姓名·邮箱·问题·可选单号</text>
+
+        <polygon points="295,42 375,72 295,102 215,72" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+        <text x="295" y="69" text-anchor="middle" font-size="11" font-weight="700" fill="#B45309">单号冲突?</text>
+        <text x="295" y="84" text-anchor="middle" font-size="9.5" fill="#52606D">独立框 vs 正文</text>
+
+        <rect x="420" y="46" width="160" height="52" rx="6" fill="#EBF4FA" stroke="#0F609B" stroke-width="1.5"/>
+        <text x="500" y="68" text-anchor="middle" font-size="12" font-weight="700" fill="#1B365D">锁定按钮防连点</text>
+        <text x="500" y="86" text-anchor="middle" font-size="10.5" fill="#52606D">POST /api/public/tickets</text>
+
+        <rect x="835" y="46" width="215" height="52" rx="6" fill="#ECFDF5" stroke="#046C4E" stroke-width="1.5"/>
+        <text x="942" y="68" text-anchor="middle" font-size="12" font-weight="700" fill="#046C4E">8. 客户自助查询进度</text>
+        <text x="942" y="86" text-anchor="middle" font-size="10.5" fill="#334E68">工单号+邮箱精确匹配·裁剪AI字段</text>
+
+        <!-- Lane 2 Nodes -->
+        <rect x="30" y="172" width="175" height="62" rx="6" fill="#1B365D"/>
+        <text x="117" y="196" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">2. 先落库生成唯一编号</text>
+        <text x="117" y="214" text-anchor="middle" font-size="10.5" fill="#BCCCDC">SQLite 持久化·不做内容去重</text>
+        <text x="117" y="227" text-anchor="middle" font-size="9.5" fill="#9FB3C8">抗模型断线第一防线</text>
+
+        <rect x="245" y="172" width="205" height="62" rx="6" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.6"/>
+        <text x="347" y="195" text-anchor="middle" font-size="12" font-weight="700" fill="#1B365D">3. LangGraph AI 分析</text>
+        <text x="347" y="213" text-anchor="middle" font-size="10.5" fill="#52606D">按需调 query_order / query_payment</text>
+        <text x="347" y="227" text-anchor="middle" font-size="9.8" fill="#0F609B">记录 analysis_runs + tool_calls</text>
+
+        <!-- Failure branch -->
+        <rect x="245" y="274" width="205" height="58" rx="6" fill="#FEF2F2" stroke="#9B1C1C" stroke-width="1.4"/>
+        <text x="347" y="297" text-anchor="middle" font-size="11.5" font-weight="700" fill="#9B1C1C">模型断线/异常降级</text>
+        <text x="347" y="315" text-anchor="middle" font-size="10" fill="#52606D">工单保留 · analysis_status=FAILED</text>
+
+        <rect x="495" y="172" width="170" height="62" rx="6" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.5"/>
+        <text x="580" y="196" text-anchor="middle" font-size="12" font-weight="700" fill="#1B365D">4. 校验与部门派单</text>
+        <text x="580" y="214" text-anchor="middle" font-size="10.5" fill="#52606D">三分类映射技术/售后/客服组</text>
+        <text x="580" y="227" text-anchor="middle" font-size="9.5" fill="#52606D">校验枚举与结构化契约</text>
+
+        <polygon points="765,168 845,203 765,238 685,203" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+        <text x="765" y="200" text-anchor="middle" font-size="11" font-weight="700" fill="#B45309">高优且非SENT?</text>
+        <text x="765" y="215" text-anchor="middle" font-size="9.5" fill="#52606D">SQLite事务锁</text>
+
+        <rect x="885" y="172" width="165" height="62" rx="6" fill="#FFFFFF" stroke="#046C4E" stroke-width="1.5"/>
+        <text x="967" y="196" text-anchor="middle" font-size="12" font-weight="700" fill="#046C4E">返回 PublicTicketView</text>
+        <text x="967" y="214" text-anchor="middle" font-size="10.5" fill="#52606D">白名单 DTO 严格隔离</text>
+        <text x="967" y="227" text-anchor="middle" font-size="9.5" fill="#52606D">仅暴露编号·状态·回复</text>
+
+        <!-- Lane 3 Nodes -->
+        <rect x="640" y="404" width="230" height="64" rx="6" fill="#FFFFFF" stroke="#9B1C1C" stroke-width="1.5"/>
+        <text x="755" y="426" text-anchor="middle" font-size="12" font-weight="700" fill="#9B1C1C">5. 飞书紧急通知 (超时&le;6s)</text>
+        <text x="755" y="444" text-anchor="middle" font-size="10.2" fill="#52606D">POST FEISHU_WEBHOOK_URL (0重试)</text>
+        <text x="755" y="459" text-anchor="middle" font-size="10" fill="#334E68">落盘 SENT / FAILED / UNKNOWN</text>
+
+        <rect x="30" y="404" width="530" height="64" rx="6" fill="#FFFFFF" stroke="#334E68" stroke-width="1.5"/>
+        <text x="295" y="426" text-anchor="middle" font-size="12" font-weight="700" fill="#1B365D">6 &amp; 7. 管理端全景处置 (/admin)</text>
+        <text x="295" y="445" text-anchor="middle" font-size="10.5" fill="#334E68">审阅 AI 历史/工具明细 · 状态流转(待处理→处理中→已解决) · 部门/负责人自由改派</text>
+        <text x="295" y="460" text-anchor="middle" font-size="10.2" fill="#0F609B">发布公开回复 · 触发重新分析(回环至步骤3) · 失败/未知通知人工确认后重试(回环至步骤5)</text>
+
+        <!-- Arrows -->
+        <line x1="180" y1="72" x2="215" y2="72" stroke="#334E68" stroke-width="1.5" marker-end="url(#arr)"/>
+        <line x1="375" y1="72" x2="420" y2="72" stroke="#334E68" stroke-width="1.5" marker-end="url(#arr)"/>
+        <text x="396" y="65" text-anchor="middle" font-size="9.5" fill="#046C4E">一致/无冲突</text>
+        <!-- Conflict return loop -->
+        <path d="M 295 42 L 295 26 L 105 26 L 105 46" fill="none" stroke="#B45309" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arr)"/>
+        <text x="200" y="22" text-anchor="middle" font-size="9.5" fill="#B45309">弹窗提示用户先确认单号</text>
+
+        <!-- Submit to Step 2 -->
+        <path d="M 500 98 L 500 116 L 117 116 L 117 172" fill="none" stroke="#334E68" stroke-width="1.5" marker-end="url(#arr)"/>
+
+        <!-- Step 2 -> 3 -> 4 -> Gate -> Return -->
+        <line x1="205" y1="203" x2="245" y2="203" stroke="#334E68" stroke-width="1.5" marker-end="url(#arr)"/>
+        <line x1="450" y1="203" x2="495" y2="203" stroke="#334E68" stroke-width="1.5" marker-end="url(#arr)"/>
+        <text x="472" y="196" text-anchor="middle" font-size="9.5" fill="#046C4E">成功</text>
+
+        <line x1="347" y1="234" x2="347" y2="274" stroke="#9B1C1C" stroke-width="1.5" marker-end="url(#arr-err)"/>
+        <text x="366" y="258" font-size="9.5" fill="#9B1C1C">超时/断线</text>
+
+        <line x1="665" y1="203" x2="685" y2="203" stroke="#334E68" stroke-width="1.5" marker-end="url(#arr)"/>
+        <line x1="845" y1="203" x2="885" y2="203" stroke="#334E68" stroke-width="1.5" marker-end="url(#arr)"/>
+        <text x="865" y="195" text-anchor="middle" font-size="9.5" fill="#52606D">否/已发</text>
+
+        <!-- Gate Yes to Notify -->
+        <line x1="765" y1="238" x2="765" y2="404" stroke="#9B1C1C" stroke-width="1.5" marker-end="url(#arr-err)"/>
+        <text x="774" y="320" font-size="10" font-weight="600" fill="#9B1C1C">是(首次高优)</text>
+
+        <!-- Notify back to Return -->
+        <path d="M 870 436 L 967 436 L 967 234" fill="none" stroke="#334E68" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#arr)"/>
+        <text x="976" y="325" font-size="9.5" fill="#52606D">写回通知状态</text>
+
+        <!-- Return to Customer lookup -->
+        <line x1="967" y1="172" x2="967" y2="98" stroke="#046C4E" stroke-width="1.5" marker-end="url(#arr-ok)"/>
+
+        <!-- Admin reanalyze loop to Step 3 -->
+        <path d="M 160 404 L 160 303 L 245 303" fill="none" stroke="#0F609B" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#arr)"/>
+        <text x="152" y="346" text-anchor="end" font-size="9.5" fill="#0F609B">人工重析</text>
+
+        <!-- Admin retry notify loop to Step 5 -->
+        <line x1="560" y1="436" x2="640" y2="436" stroke="#0F609B" stroke-width="1.5" marker-end="url(#arr)"/>
+        <text x="600" y="428" text-anchor="middle" font-size="9.5" fill="#0F609B">手动重试</text>
+      </svg>
+      <div class="diagram-caption">图 2-1：AI Ticket 端到端业务流转与异常降级控制全景图</div>
+    </div>
+  </section>
+
+  <!-- SECTION 3 -->
+  <section id="sec-ai-seq">
+    <div class="sec-header">
+      <h2>3. AI 编排与只读工具调用时序图</h2>
+      <span class="sec-badge">ADR-002 · ADR-003</span>
+    </div>
+    <p class="lead">LangGraph 严格收敛在 <code>AnalyzerSeam</code> 内部。底层表结构对模型不可见，所有订单与支付核查均通过参数化只读工具经由 <code>ToolPolicy</code> 执行，单次 Run 完整落盘工具明细与 Token 成本。</p>
+
+    <div class="diagram-wrap">
+      <svg viewBox="0 0 1040 460" width="1040" height="460" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, BlinkMacSystemFont, 'Microsoft YaHei', sans-serif">
+        <defs>
+          <marker id="seq-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#1B365D"/>
+          </marker>
+          <marker id="seq-ret" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#52606D"/>
+          </marker>
+        </defs>
+
+        <!-- Lifelines Headers -->
+        <rect x="20" y="14" width="160" height="38" rx="5" fill="#1B365D"/>
+        <text x="100" y="37" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">TicketEngine</text>
+
+        <rect x="235" y="14" width="185" height="38" rx="5" fill="#0F609B"/>
+        <text x="327" y="37" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">LangGraphAdapter</text>
+
+        <rect x="480" y="14" width="185" height="38" rx="5" fill="#334E68"/>
+        <text x="572" y="37" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">OpenAI 兼容模型</text>
+
+        <rect x="725" y="14" width="145" height="38" rx="5" fill="#046C4E"/>
+        <text x="797" y="37" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">ToolPolicy &amp; Tools</text>
+
+        <rect x="910" y="14" width="110" height="38" rx="5" fill="#52606D"/>
+        <text x="965" y="37" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">SQLite WAL</text>
+
+        <!-- Vertical Lifelines -->
+        <line x1="100" y1="52" x2="100" y2="445" stroke="#BCCCDC" stroke-dasharray="5,4"/>
+        <line x1="327" y1="52" x2="327" y2="445" stroke="#BCCCDC" stroke-dasharray="5,4"/>
+        <line x1="572" y1="52" x2="572" y2="445" stroke="#BCCCDC" stroke-dasharray="5,4"/>
+        <line x1="797" y1="52" x2="797" y2="445" stroke="#BCCCDC" stroke-dasharray="5,4"/>
+        <line x1="965" y1="52" x2="965" y2="445" stroke="#BCCCDC" stroke-dasharray="5,4"/>
+
+        <!-- Step 1: Pre-persist -->
+        <line x1="100" y1="82" x2="965" y2="82" stroke="#1B365D" stroke-width="1.5" marker-end="url(#seq-arr)"/>
+        <text x="530" y="75" text-anchor="middle" font-size="11" font-weight="600" fill="#1B365D">1. INSERT tickets (status=待处理, analysis_status=PENDING) — 事务先行落库</text>
+
+        <!-- Step 2: Invoke AnalyzerSeam -->
+        <line x1="100" y1="118" x2="327" y2="118" stroke="#1B365D" stroke-width="1.5" marker-end="url(#seq-arr)"/>
+        <text x="214" y="111" text-anchor="middle" font-size="11" fill="#1B365D">2. analyze(ticket, ToolExecutionContext)</text>
+
+        <!-- Loop box -->
+        <rect x="290" y="135" width="705" height="170" rx="5" fill="rgba(235,244,250,0.45)" stroke="#0F609B" stroke-dasharray="5,3"/>
+        <rect x="290" y="135" width="215" height="22" rx="3" fill="#0F609B"/>
+        <text x="300" y="150" font-size="10.5" font-weight="700" fill="#FFFFFF">LangGraph Loop (recursion_limit=8)</text>
+
+        <!-- Step 3: Call LLM -->
+        <line x1="327" y1="180" x2="572" y2="180" stroke="#1B365D" stroke-width="1.5" marker-end="url(#seq-arr)"/>
+        <text x="450" y="173" text-anchor="middle" font-size="11" fill="#1B365D">3. chat.completions (tools + &lt;customer_ticket&gt;, retries=0)</text>
+
+        <!-- Step 4: Tool Call decision -->
+        <line x1="572" y1="210" x2="327" y2="210" stroke="#52606D" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#seq-ret)"/>
+        <text x="450" y="203" text-anchor="middle" font-size="10.5" fill="#52606D">4. 按需返回 tool_calls: query_payment("A1002") / query_order("A1001")</text>
+
+        <!-- Step 5: Execute tool via Policy -->
+        <line x1="327" y1="242" x2="797" y2="242" stroke="#046C4E" stroke-width="1.5" marker-end="url(#seq-arr)"/>
+        <text x="562" y="235" text-anchor="middle" font-size="11" fill="#046C4E">5. 只读策略校验 + 单号清洗(trim/upper) + 参数化查询</text>
+
+        <line x1="797" y1="268" x2="965" y2="268" stroke="#52606D" stroke-width="1.3" marker-end="url(#seq-arr)"/>
+        <text x="881" y="261" text-anchor="middle" font-size="10" fill="#52606D">SELECT mock_*</text>
+
+        <line x1="797" y1="292" x2="327" y2="292" stroke="#52606D" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#seq-ret)"/>
+        <text x="562" y="285" text-anchor="middle" font-size="10.5" fill="#52606D">6. 返回确定性事实 JSON（2 笔成功支付各 ¥299 / 或订单不存在）并采集审计日志</text>
+
+        <!-- Step 7: Final JSON -->
+        <line x1="327" y1="334" x2="572" y2="334" stroke="#1B365D" stroke-width="1.5" marker-end="url(#seq-arr)"/>
+        <text x="450" y="327" text-anchor="middle" font-size="11" fill="#1B365D">7. 结合工具结果生成结构化 JSON（分类/优先级/摘要/建议）</text>
+
+        <line x1="327" y1="366" x2="100" y2="366" stroke="#1B365D" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#seq-ret)"/>
+        <text x="214" y="359" text-anchor="middle" font-size="11" fill="#1B365D">8. 返回 AnalysisResult + tool_calls + usage_metadata</text>
+
+        <!-- Step 9: Persist results / failure -->
+        <rect x="85" y="384" width="900" height="48" rx="5" fill="#F8FAFC" stroke="#BCCCDC"/>
+        <text x="102" y="403" font-size="11" font-weight="700" fill="#046C4E">[成功路径]</text>
+        <text x="172" y="403" font-size="11" fill="#1F2933">Pydantic 校验通过 → 写入 analysis_runs (含 Token/估算成本) + tool_calls → 确定性映射部门 → 进入高优通知门控</text>
+        <text x="102" y="422" font-size="11" font-weight="700" fill="#9B1C1C">[断线/异常]</text>
+        <text x="172" y="422" font-size="11" fill="#1F2933">捕获连接/超时/契约错 → 写入 FAILED run + error_message → 更新 tickets.analysis_status=FAILED（保留原工单待重析）</text>
+      </svg>
+      <div class="diagram-caption">图 3-1：LangGraph 受控工具循环与故障隔离时序图</div>
+    </div>
+  </section>
+
+  <!-- SECTION 4 -->
+  <section id="sec-notify-sm">
+    <div class="sec-header">
+      <h2>4. 紧急通知三态状态机与交互模拟器</h2>
+      <span class="sec-badge">ADR-005 · 幂等核心</span>
+    </div>
+    <p class="lead">Claim SENDING and persist the payload in a short transaction. Commit before a single 6-second Webhook call. Finalize the matching attempt separately. Startup converts abandoned claims to UNKNOWN without retransmission.</p>
+
+    <div class="diagram-wrap">
+      <svg viewBox="0 0 980 270" width="980" height="270" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, BlinkMacSystemFont, 'Microsoft YaHei', sans-serif">
+        <defs>
+          <marker id="sm-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#334E68"/>
+          </marker>
+          <marker id="sm-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#046C4E"/>
+          </marker>
+          <marker id="sm-err" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#9B1C1C"/>
+          </marker>
+          <marker id="sm-warn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309"/>
+          </marker>
+        </defs>
+
+        <!-- NONE -->
+        <rect x="25" y="105" width="150" height="60" rx="8" fill="#F0F4F8" stroke="#334E68" stroke-width="1.8"/>
+        <text x="100" y="131" text-anchor="middle" font-size="13" font-weight="700" fill="#1B365D">NONE</text>
+        <text x="100" y="149" text-anchor="middle" font-size="10.5" fill="#52606D">初始态（未发送）</text>
+
+        <!-- Sending Gate -->
+        <polygon points="315,98 388,135 315,172 242,135" fill="#EBF4FA" stroke="#0F609B" stroke-width="1.6"/>
+        <text x="315" y="131" text-anchor="middle" font-size="11" font-weight="700" fill="#0F609B">单次 HTTP POST</text>
+        <text x="315" y="147" text-anchor="middle" font-size="9.5" fill="#52606D">timeout=6s · 0重试</text>
+
+        <!-- SENT -->
+        <rect x="615" y="20" width="215" height="64" rx="8" fill="#ECFDF5" stroke="#046C4E" stroke-width="2.2"/>
+        <text x="722" y="45" text-anchor="middle" font-size="13" font-weight="700" fill="#046C4E">SENT（终态永久锁定）</text>
+        <text x="722" y="64" text-anchor="middle" font-size="10.2" fill="#334E68">重析跳过 · 重试返 409 · 零重发</text>
+
+        <!-- FAILED -->
+        <rect x="615" y="103" width="215" height="64" rx="8" fill="#FEF2F2" stroke="#9B1C1C" stroke-width="1.8"/>
+        <text x="722" y="128" text-anchor="middle" font-size="13" font-weight="700" fill="#9B1C1C">FAILED（明确失败）</text>
+        <text x="722" y="147" text-anchor="middle" font-size="10.2" fill="#52606D">记录原因 · 管理员可手动重试</text>
+
+        <!-- UNKNOWN -->
+        <rect x="615" y="186" width="215" height="64" rx="8" fill="#FFFBEB" stroke="#B45309" stroke-width="1.8"/>
+        <text x="722" y="211" text-anchor="middle" font-size="13" font-weight="700" fill="#B45309">UNKNOWN（结果未知）</text>
+        <text x="722" y="230" text-anchor="middle" font-size="10.2" fill="#52606D">非成功 · 禁自动重发 · 人工确认可重</text>
+
+        <!-- Transitions -->
+        <line x1="175" y1="135" x2="242" y2="135" stroke="#334E68" stroke-width="1.6" marker-end="url(#sm-arr)"/>
+        <text x="208" y="126" text-anchor="middle" font-size="10" fill="#334E68">判为高优</text>
+
+        <!-- Gate -> SENT -->
+        <path d="M 388 122 L 490 52 L 615 52" fill="none" stroke="#046C4E" stroke-width="1.7" marker-end="url(#sm-ok)"/>
+        <text x="500" y="45" text-anchor="middle" font-size="10.5" font-weight="600" fill="#046C4E">HTTP 200 &amp; code=0 (mode=ok)</text>
+
+        <!-- Gate -> FAILED -->
+        <line x1="388" y1="135" x2="615" y2="135" stroke="#9B1C1C" stroke-width="1.7" marker-end="url(#sm-err)"/>
+        <text x="500" y="128" text-anchor="middle" font-size="10.5" font-weight="600" fill="#9B1C1C">HTTP 500 / 连接失败 (mode=fail)</text>
+
+        <!-- Gate -> UNKNOWN -->
+        <path d="M 388 148 L 490 218 L 615 218" fill="none" stroke="#B45309" stroke-width="1.7" marker-end="url(#sm-warn)"/>
+        <text x="500" y="210" text-anchor="middle" font-size="10.5" font-weight="600" fill="#B45309">超过 6s 超时 (mode=timeout 30s)</text>
+
+        <!-- Manual Retry Loops -->
+        <path d="M 830 135 L 920 135 L 920 262 L 315 262 L 315 172" fill="none" stroke="#0F609B" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#sm-arr)"/>
+        <path d="M 830 218 L 920 218" fill="none" stroke="#0F609B" stroke-width="1.4" stroke-dasharray="4,3"/>
+        <text x="928" y="182" font-size="10" font-weight="600" fill="#0F609B">管理员</text>
+        <text x="928" y="196" font-size="10" font-weight="600" fill="#0F609B">手动重试</text>
+      </svg>
+      <div class="diagram-caption">图 4-1：紧急通知三态与 SQLite 事务幂等状态机</div>
+    </div>
+
+    <!-- Interactive Simulator -->
+    <div class="sim-box">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <strong style="color:var(--navy);">交互式状态机演练器（复现网关 ok / fail / timeout 行为）</strong>
+        <button class="btn" onclick="simReset()">重置演练状态</button>
+      </div>
+      <div class="sim-controls">
+        <span style="font-size:12px; color:var(--muted); align-self:center; margin-right:4px;">1. 切换 Mock 网关模式：</span>
+        <button id="mode-ok" class="btn active-mode" onclick="setMockMode('ok')">POST /mode ok</button>
+        <button id="mode-fail" class="btn" onclick="setMockMode('fail')">POST /mode fail (500)</button>
+        <button id="mode-timeout" class="btn" onclick="setMockMode('timeout')">POST /mode timeout (30s)</button>
+      </div>
+      <div class="sim-controls">
+        <span style="font-size:12px; color:var(--muted); align-self:center; margin-right:4px;">2. 执行业务动作：</span>
+        <button class="btn primary" onclick="simTriggerHigh()">触发高优工单首次告警</button>
+        <button class="btn" onclick="simReanalyze()">管理端：重新分析（仍判高优）</button>
+        <button id="btn-retry" class="btn" onclick="simManualRetry()">管理端：人工手动重试通知</button>
+      </div>
+      <div class="sim-status-grid">
+        <div class="sim-stat">
+          <div style="font-size:11.5px; color:var(--muted);">工单 notification_status</div>
+          <div id="sim-status" style="margin-top:4px;"><span class="pill pill-neutral">NONE</span></div>
+        </div>
+        <div class="sim-stat">
+          <div style="font-size:11.5px; color:var(--muted);">Mock 网关 GET /messages 条数</div>
+          <div id="sim-msg-count" style="font-size:18px; font-weight:700; color:var(--navy); margin-top:2px;">0 条</div>
+        </div>
+        <div class="sim-stat">
+          <div style="font-size:11.5px; color:var(--muted);">后端实际外呼次数 / 自动重试</div>
+          <div id="sim-call-count" style="font-size:15px; font-weight:700; color:var(--slate); margin-top:4px;">0 次外呼 · 0 次自动重试</div>
+        </div>
+      </div>
+      <div id="sim-log" class="sim-log">[系统就绪] 当前工单 TKT-20261126-0001 状态为 NONE，Mock 网关运行在 ok 模式。请选择动作验证幂等与悬挂态行为。</div>
+    </div>
+  </section>
+
+  <!-- SECTION 5 -->
+  <section id="sec-deploy">
+    <div class="sec-header">
+      <h2>5. 部署拓扑与后端代码模块边界</h2>
+      <span class="sec-badge">ADR-001 · ADR-004 · ADR-007</span>
+    </div>
+    <p class="lead">默认 <code>docker compose up --build</code> 仅启动三个轻量容器；无独立反代容器，由 Next.js 内置 <code>rewrites</code> 转发内网后端。按需通过 <code>--profile observability</code> 拉起本地单容器 Arize Phoenix 看板。</p>
+
+    <div class="diagram-wrap">
+      <svg viewBox="0 0 1040 370" width="1040" height="370" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, BlinkMacSystemFont, 'Microsoft YaHei', sans-serif">
+        <defs>
+          <marker id="dep-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#334E68"/>
+          </marker>
+        </defs>
+
+        <!-- Host Box -->
+        <rect x="12" y="10" width="1016" height="350" rx="8" fill="#F8FAFC" stroke="#BCCCDC" stroke-width="1.5"/>
+        <text x="26" y="32" font-size="12" font-weight="700" fill="#1B365D">单机宿主机 (Docker Compose 网络 · loopback listeners and controlled network access)</text>
+
+        <!-- Browser / External -->
+        <rect x="28" y="65" width="128" height="90" rx="6" fill="#FFFFFF" stroke="#0F609B" stroke-width="1.5"/>
+        <text x="92" y="96" text-anchor="middle" font-size="12" font-weight="700" fill="#1B365D">浏览器 / QA</text>
+        <text x="92" y="116" text-anchor="middle" font-size="10.2" fill="#52606D">用户端 /</text>
+        <text x="92" y="132" text-anchor="middle" font-size="10.2" fill="#52606D">管理端 /admin</text>
+
+        <!-- Web Container -->
+        <rect x="195" y="55" width="175" height="110" rx="6" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.8"/>
+        <rect x="195" y="55" width="175" height="24" rx="5" fill="#1B365D"/>
+        <text x="282" y="71" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">web (Next.js) :3000</text>
+        <text x="282" y="100" text-anchor="middle" font-size="10.5" fill="#1F2933">App Router 页面渲染</text>
+        <text x="282" y="119" text-anchor="middle" font-size="10.5" fill="#0F609B">next.config rewrites</text>
+        <text x="282" y="136" text-anchor="middle" font-size="10" fill="#52606D">/api/* → backend:8000</text>
+        <text x="282" y="153" text-anchor="middle" font-size="9.5" fill="#046C4E">零 CORS · 零密钥暴露</text>
+
+        <!-- Backend Container -->
+        <rect x="425" y="45" width="335" height="215" rx="6" fill="#FFFFFF" stroke="#1B365D" stroke-width="2"/>
+        <rect x="425" y="45" width="335" height="26" rx="5" fill="#1B365D"/>
+        <text x="592" y="62" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF">backend (FastAPI + LangGraph) :8000</text>
+
+        <!-- TicketEngine inside backend -->
+        <rect x="442" y="84" width="300" height="58" rx="5" fill="#EBF4FA" stroke="#0F609B" stroke-width="1.4"/>
+        <text x="592" y="106" text-anchor="middle" font-size="12" font-weight="700" fill="#1B365D">核心深模块：TicketEngine</text>
+        <text x="592" y="125" text-anchor="middle" font-size="10" fill="#334E68">先落库 · 事务幂等锁 · 路由规则 · PublicDTO 裁剪 · 事件流</text>
+
+        <!-- 3 Seams inside backend -->
+        <rect x="442" y="156" width="94" height="86" rx="5" fill="#F8FAFC" stroke="#334E68"/>
+        <text x="489" y="176" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1B365D">AnalyzerSeam</text>
+        <text x="489" y="194" text-anchor="middle" font-size="9.5" fill="#52606D">LangGraph 图</text>
+        <text x="489" y="210" text-anchor="middle" font-size="9.5" fill="#52606D">ToolPolicy</text>
+        <text x="489" y="226" text-anchor="middle" font-size="9.5" fill="#0F609B">retries=0</text>
+
+        <rect x="546" y="156" width="94" height="86" rx="5" fill="#F8FAFC" stroke="#9B1C1C"/>
+        <text x="593" y="176" text-anchor="middle" font-size="10.5" font-weight="700" fill="#9B1C1C">NotifierSeam</text>
+        <text x="593" y="194" text-anchor="middle" font-size="9.5" fill="#52606D">FeishuAdapter</text>
+        <text x="593" y="210" text-anchor="middle" font-size="9.5" fill="#52606D">timeout=6s</text>
+        <text x="593" y="226" text-anchor="middle" font-size="9.5" fill="#9B1C1C">retries=0</text>
+
+        <rect x="650" y="156" width="92" height="86" rx="5" fill="#F8FAFC" stroke="#046C4E"/>
+        <text x="696" y="176" text-anchor="middle" font-size="10.5" font-weight="700" fill="#046C4E">Telemetry</text>
+        <text x="696" y="194" text-anchor="middle" font-size="9.5" fill="#52606D">L1: SQLite</text>
+        <text x="696" y="210" text-anchor="middle" font-size="9.5" fill="#52606D">L2: OTel SDK</text>
+        <text x="696" y="226" text-anchor="middle" font-size="9.5" fill="#046C4E">未配即 No-op</text>
+
+        <!-- SQLite Volume -->
+        <rect x="442" y="288" width="235" height="54" rx="6" fill="#FFFFFF" stroke="#334E68" stroke-width="1.6"/>
+        <text x="559" y="311" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1B365D">Named Volume: ticket_data</text>
+        <text x="559" y="329" text-anchor="middle" font-size="10" fill="#52606D">/app/data/tickets.db (WAL · 重启不丢)</text>
+
+        <!-- Right column externals & containers -->
+        <rect x="815" y="45" width="195" height="82" rx="6" fill="#FFFFFF" stroke="#0F609B" stroke-width="1.5"/>
+        <text x="912" y="68" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0F609B">OpenAI 兼容模型服务</text>
+        <text x="912" y="87" text-anchor="middle" font-size="10" fill="#334E68">云端 deepseek-flash</text>
+        <text x="912" y="104" text-anchor="middle" font-size="10" fill="#52606D">或宿主机 Ollama</text>
+        <text x="912" y="119" text-anchor="middle" font-size="9.2" fill="#52606D">(host.docker.internal)</text>
+
+        <rect x="815" y="148" width="195" height="86" rx="6" fill="#FFFFFF" stroke="#9B1C1C" stroke-width="1.8"/>
+        <rect x="815" y="148" width="195" height="24" rx="5" fill="#9B1C1C"/>
+        <text x="912" y="164" text-anchor="middle" font-size="10.8" font-weight="700" fill="#FFFFFF">feishu-mock :9000</text>
+        <text x="912" y="191" text-anchor="middle" font-size="10" fill="#1F2933">POST /webhook · GET /messages</text>
+        <text x="912" y="208" text-anchor="middle" font-size="10" fill="#52606D">POST /mode (ok/fail/timeout)</text>
+        <text x="912" y="224" text-anchor="middle" font-size="9.3" fill="#046C4E">环境变量可切真实飞书 Webhook</text>
+
+        <rect x="815" y="256" width="195" height="86" rx="6" fill="#FFFFFF" stroke="#046C4E" stroke-width="1.5" stroke-dasharray="5,3"/>
+        <text x="912" y="278" text-anchor="middle" font-size="11" font-weight="700" fill="#046C4E">Arize Phoenix :6006 (可选)</text>
+        <text x="912" y="297" text-anchor="middle" font-size="9.8" fill="#52606D">--profile observability 按需启动</text>
+        <text x="912" y="314" text-anchor="middle" font-size="9.8" fill="#52606D">单容器本地 Trace 与成本看板</text>
+        <text x="912" y="330" text-anchor="middle" font-size="9.5" fill="#046C4E">零云端 Key · 零外部数据库</text>
+
+        <!-- Connectors -->
+        <line x1="156" y1="110" x2="195" y2="110" stroke="#334E68" stroke-width="1.5" marker-end="url(#dep-arr)"/>
+        <line x1="370" y1="110" x2="425" y2="110" stroke="#334E68" stroke-width="1.5" marker-end="url(#dep-arr)"/>
+        <line x1="559" y1="260" x2="559" y2="288" stroke="#334E68" stroke-width="1.5" marker-end="url(#dep-arr)"/>
+        <line x1="760" y1="86" x2="815" y2="86" stroke="#0F609B" stroke-width="1.5" marker-end="url(#dep-arr)"/>
+        <line x1="760" y1="191" x2="815" y2="191" stroke="#9B1C1C" stroke-width="1.5" marker-end="url(#dep-arr)"/>
+        <path d="M 742 242 L 742 299 L 815 299" fill="none" stroke="#046C4E" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#dep-arr)"/>
+      </svg>
+      <div class="diagram-caption">图 5-1：单机三容器编排、可选遥测 Profile 与后端模块接缝边界图</div>
+    </div>
+
+    <h3>推荐工程目录结构（高内聚与后期可扩展位）</h3>
+    <pre class="tree">ai-ticket-system/
+├── docker-compose.yml              # 核心三服务 + profiles:[observability] 可选 phoenix
+├── .env.example                    # MODEL_BASE_URL / MODEL_API_KEY / MODEL_NAME / FEISHU_WEBHOOK_URL / OTEL_*
+├── frontend/                       # Next.js (TypeScript)
+│   ├── next.config.ts              # rewrites: /api/:path* -> http://backend:8000/api/:path*
+│   └── src/app/
+│       ├── page.tsx                # 用户端：工单提交（单号冲突确认 + 防连点）&amp; 编号+邮箱查询
+│       └── admin/                  # 管理端：KPI 卡片 + 列表筛选 + 详情/改派/重析/重试通知
+├── backend/                        # FastAPI + LangGraph + SQLite
+│   ├── app/
+│   │   ├── main.py                 # 生命周期（SQLite WAL 初始化、沙箱预置数据、可选 OTel 挂载）
+│   │   ├── config.py               # Pydantic Settings（集中管理环境变量）
+│   │   ├── domain/
+│   │   │   ├── models.py           # 领域模型、枚举、PublicTicketView（白名单强裁剪 DTO）
+│   │   │   └── engine.py           # 核心深模块 TicketEngine（全部不变量、路由与事务幂等锁）
+│   │   ├── storage/sqlite_store.py # TicketEngine 私有 SQLite 持久化与事务封装
+│   │   ├── adapters/
+│   │   │   ├── analyzer/           # AnalyzerSeam: LangGraph 图、Prompt、ToolRegistry、ToolPolicy
+│   │   │   ├── notifier/           # NotifierSeam: FeishuWebhookAdapter (timeout=6s, retries=0)
+│   │   │   └── telemetry/          # OTel + OpenInference LangChain 可选旁路装配
+│   │   └── api/                    # public_routes.py &amp; admin_routes.py（薄路由层）
+│   └── tests/                      # pytest 自动化测试套件（&ge;8 项核心用例，直测 TicketEngine + API）
+└── feishu-mock/                    # 独立飞书仿真网关 (:9000): POST /webhook, GET /messages, POST /mode</pre>
+  </section>
+
+  <!-- SECTION 6 -->
+  <section id="sec-data-api">
+    <div class="sec-header">
+      <h2>6. 核心数据模型与 REST 接口契约</h2>
+      <span class="sec-badge">PRD §4 · §5</span>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab(event, 'tab-db')">SQLite 数据表设计（8 表）</button>
+      <button class="tab-btn" onclick="switchTab(event, 'tab-api-pub')">用户端 API（强隔离）</button>
+      <button class="tab-btn" onclick="switchTab(event, 'tab-api-adm')">管理端 API</button>
+      <button class="tab-btn" onclick="switchTab(event, 'tab-api-mock')">仿真网关 API (:9000)</button>
+    </div>
+
+    <div id="tab-db" class="tab-pane active">
+      <table>
+        <thead><tr><th style="width:18%">数据表</th><th style="width:52%">核心字段</th><th style="width:30%">关键约束与设计意图</th></tr></thead>
+        <tbody>
+          <tr><td><code>tickets</code></td><td>id, ticket_no, customer_name, customer_email, submitted_order_id, description, status, ai_category, ai_priority, ai_summary, ai_suggestion, analysis_status, analysis_error, latest_run_id, department_id, assignee_name, assignee_overridden, notification_status, notification_error, public_reply, public_reply_at, created_at, updated_at</td><td>复合索引 <code>(ticket_no, customer_email)</code>；保留 <code>ai_category</code> 原值不受人工改派覆盖。</td></tr>
+          <tr><td><code>analysis_runs</code></td><td>id, ticket_id, run_no, trigger_type, status, model_name, category, priority, summary, suggestion, error_message, prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, latency_ms, created_at</td><td>唯一索引 <code>(ticket_id, run_no)</code>；完整保留历史分析版本与 L1 内生 Token/成本数据。</td></tr>
+          <tr><td><code>tool_calls</code></td><td>id, run_id, ticket_id, seq_no, tool_name, arguments_json, result_json, latency_ms, created_at</td><td>外键挂接具体 <code>run_id</code>，还原每次分析的工具调用轨迹。</td></tr>
+          <tr><td><code>notification_attempts</code></td><td>id, ticket_id, event_type, trigger_type, destination_id, payload_text, status, http_status, error_message, latency_ms, created_at</td><td>记录每一次告警外呼明细，支持按 <code>event_type</code> 扩展多通道。</td></tr>
+          <tr><td><code>ticket_events</code></td><td>id, ticket_id, event_type, payload_json, created_at</td><td>统一追加写事件审计流（建单、状态变更、改派、公开回复、重析、重试）。</td></tr>
+          <tr><td><code>departments</code></td><td>id, name, default_assignee, ai_category_key</td><td>启动幂等预置：tech / after_sales / support 三组默认映射。</td></tr>
+          <tr><td><code>mock_orders</code></td><td>order_id, status, updated_at</td><td>启动幂等预置 A1001（已发货）、A1002（待发货）。</td></tr>
+          <tr><td><code>mock_payments</code></td><td>id, order_id, amount_cents, currency, status, paid_at</td><td>启动幂等预置 A1001（1 笔 ¥199）、A1002（2 笔各 ¥299）。</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div id="tab-api-pub" class="tab-pane">
+      <table>
+        <thead><tr><th>接口</th><th>核心入参</th><th>响应与安全隔离契约</th></tr></thead>
+        <tbody>
+          <tr><td><code>POST /api/public/tickets</code></td><td><code>customer_name</code>, <code>customer_email</code>, <code>description</code>, <code>order_id?</code></td><td>返回 <code>201 Created</code> + <code>PublicTicketView</code>。即使 AI 断线仍成功建单并返回工单号，不向客户泄露内部模型报错。不做内容去重。</td></tr>
+          <tr><td><code>GET /api/public/tickets/lookup</code></td><td>Query: <code>ticket_no</code>, <code>email</code></td><td>精确比对单号与归一化小写邮箱。不匹配统一返 <code>404</code>。响应仅含：<code>ticket_no, customer_name, description, submitted_order_id, status, public_reply, created_at, updated_at</code>，<strong>服务端彻底裁剪一切 AI 分析、工具调用及通知字段</strong>。</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div id="tab-api-adm" class="tab-pane">
+      <table>
+        <thead><tr><th>接口</th><th>核心入参</th><th>业务逻辑</th></tr></thead>
+        <tbody>
+          <tr><td><code>GET /api/admin/tickets</code></td><td>Query: <code>status?</code>, <code>priority?</code>, <code>department_id?</code>, <code>q?</code></td><td>返回工单分页列表及 SQLite 实时聚合 KPI（总数、待处理、高优数、累计 Token 与估算成本）。</td></tr>
+          <tr><td><code>GET /api/admin/tickets/{ticket_no}</code></td><td>Path: <code>ticket_no</code></td><td>返回完整详情：当前快照 + <code>analysis_runs</code>（嵌套 <code>tool_calls</code>）+ <code>notification_attempts</code> + <code>ticket_events</code>。</td></tr>
+          <tr><td><code>PATCH /api/admin/tickets/{ticket_no}</code></td><td><code>status?</code>, <code>department_id?</code>, <code>assignee_name?</code>, <code>public_reply?</code></td><td>支持状态流转、部门/负责人独立自由修正（不覆盖 <code>ai_category</code>，不触发重复告警）及公开回复保存；同步写事件流。</td></tr>
+          <tr><td><code>POST /api/admin/tickets/{ticket_no}/reanalyze</code></td><td>无</td><td>创建新 <code>analysis_run</code> 重新调用模型；未人工改派过则联动更新部门负责人；高优且未 <code>SENT</code> 时进入通知门控。</td></tr>
+          <tr><td><code>POST /api/admin/tickets/{ticket_no}/notifications/retry</code></td><td><code>{"confirm_unknown": bool}</code></td><td>仅高优且状态为 <code>FAILED</code> 或 <code>UNKNOWN</code>（须确认）允许单次重试；已 <code>SENT</code> 返回 <code>409 Conflict</code>。</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div id="tab-api-mock" class="tab-pane">
+      <table>
+        <thead><tr><th>接口</th><th>请求体</th><th>仿真行为规范</th></tr></thead>
+        <tbody>
+          <tr><td><code>POST /webhook</code></td><td><code>{"msg_type":"text","content":{"text":"..."}}</code></td><td><code>ok</code>：保存并返回 <code>{"code":0,"msg":"success"}</code>；<code>fail</code>：不保存并返 HTTP 500；<code>timeout</code>：先保存消息，延迟 30s 后返回成功。</td></tr>
+          <tr><td><code>GET /messages</code></td><td>无</td><td>返回当前模式、已收消息条数及全部消息列表（含接收时间戳与文本内容）。</td></tr>
+          <tr><td><code>POST /mode</code></td><td><code>{"mode":"ok"|"fail"|"timeout"}</code></td><td>实时切换网关模式，供联调与集成测试验证三态容错。</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- SECTION 7 -->
+  <section id="sec-adrs">
+    <div class="sec-header">
+      <h2>7. 核心架构决策矩阵（ADR-001 ~ ADR-007）</h2>
+      <span class="sec-badge">ADR-AITKT-2026-SET</span>
+    </div>
+    <p class="lead">点击任意条目展开背景、最终裁定与关键权衡，完整合规文本见随附 <code>AI_Ticket_System_ADRs_v1.0.docx</code>。</p>
+
+    <details class="adr-item" open>
+      <summary><span>ADR-001 · 单机三容器部署拓扑与 Next.js 内置路径代理策略</span><span class="pill pill-ok">已采纳</span></summary>
+      <div class="adr-body">
+        <p><strong>Deployment.</strong> Use three containers and Next.js rewrites. Bind host listeners to loopback. The mock remains accessible at localhost:9000.</p>
+        <p><strong>关键收益：</strong>无 80/443 端口冲突、零 CORS、更新后端 <code>.env</code> 不重启仿真网关导致消息丢失。</p>
+      </div>
+    </details>
+
+    <details class="adr-item">
+      <summary><span>ADR-002 · 基于 FastAPI 与 LangGraph 自建轻量编排引擎</span><span class="pill pill-ok">已采纳</span></summary>
+      <div class="adr-body">
+        <p><strong>最终裁定：</strong>自主搭建 FastAPI 后端掌控全部确定性业务不变量，在 <code>AnalyzerSeam</code> 内部使用 LangChain + LangGraph 构建三节点受控状态图（<code>recursion_limit=8</code>），不基于通用自治 Agent 开源项目二开。</p>
+        <p><strong>关键收益：</strong>避免异构运行时负担，兼容任意 OpenAI 协议模型，保留后续多工具与多步推理扩展能力。</p>
+      </div>
+    </details>
+
+    <details class="adr-item">
+      <summary><span>ADR-003 · 受控参数化只读工具与策略分离模式（替代 Text-to-SQL）</span><span class="pill pill-ok">已采纳</span></summary>
+      <div class="adr-body">
+        <p><strong>最终裁定：</strong>明确否决 Text-to-SQL；向模型仅暴露严格参数化的 <code>query_order</code> 与 <code>query_payment</code> 只读工具，并在执行层注入 <code>ToolExecutionContext</code> 与可插拔 <code>ToolPolicy</code>，分离鉴权策略与工具实现。</p>
+        <p><strong>关键收益：</strong>防提示词注入越权拖库、审计日志规整，V2 切换生产态行级归属校验零接口改动。</p>
+      </div>
+    </details>
+
+    <details class="adr-item">
+      <summary><span>ADR-004 · 单核心深领域模块（TicketEngine）与同步无隐式重试编排</span><span class="pill pill-ok">已采纳</span></summary>
+      <div class="adr-body">
+        <p><strong>最终裁定：</strong>后端以单一高内聚 <code>TicketEngine</code> 封装核心不变量与 SQLite 写入，仅切分 <code>AnalyzerSeam</code> 与 <code>NotifierSeam</code> 两个真实接缝；提单/重析/重试采用同步执行，强制关闭全部外部客户端隐式重试（<code>max_retries=0</code>）。</p>
+        <p><strong>关键收益：</strong>杜绝浅层透传包装与异步竞态，自动化测试直接覆盖领域公开接口与真实临时 SQLite。</p>
+      </div>
+    </details>
+
+    <details class="adr-item">
+      <summary><span>ADR-005 · 紧急通知三态状态机、数据库级幂等锁与通知通道语义解耦</span><span class="pill pill-ok">已采纳</span></summary>
+      <div class="adr-body">
+        <p><strong>Notification.</strong> Only high priority and NONE permit automatic delivery. Only FAILED and confirmed UNKNOWN permit manual retry. SENT remains permanent. Uncertain delivery is UNKNOWN.</p>
+        <p><strong>关键收益：</strong>存储级根治重复告警骚扰，面向 V2 多渠道扩展保持开放。</p>
+      </div>
+    </details>
+
+    <details class="adr-item">
+      <summary><span>ADR-006 · SQLite WAL 持久化、版本化分析追踪与追加式事件审计流</span><span class="pill pill-ok">已采纳</span></summary>
+      <div class="adr-body">
+        <p><strong>最终裁定：</strong>启用 SQLite WAL 模式并挂载命名卷；拆分 <code>analysis_runs</code> 与 <code>tool_calls</code> 保留历次分析版本；引入追加写 <code>ticket_events</code> 统一承接状态、改派与回复审计；客户端响应通过独立白名单 DTO 输出。</p>
+        <p><strong>关键收益：</strong>并发读写稳定、完整保留 AI 初判与人工改派追溯链、零内部字段泄露。</p>
+      </div>
+    </details>
+
+    <details class="adr-item">
+      <summary><span>ADR-007 · 双轨可观测性与本地按需遥测架构（SQLite 内生统计 + OTel/Phoenix Profile）</span><span class="pill pill-ok">已采纳</span></summary>
+      <div class="adr-body">
+        <p><strong>最终裁定：</strong>L1 通过 LangGraph 原生 <code>usage_metadata</code> 落盘 SQLite 支撑管理端 Token 与成本统计（0 额外容器）；L2 预埋标准 OTel + OpenInference 探针，通过 <code>--profile observability</code> 按需本地启动单容器 Arize Phoenix，零云端 Key 依赖。</p>
+        <p><strong>关键收益：</strong>默认交付极简轻量，随时一键开启专业 AI 追踪面板，无观测厂商锁定。</p>
+      </div>
+    </details>
+  </section>
+
+  <!-- SECTION 8 -->
+  <section id="sec-qa">
+    <div class="sec-header">
+      <h2>8. 端到端 QA 验收与上线核对清单</h2>
+      <span class="sec-badge" id="qa-progress">已完成 0 / 8</span>
+    </div>
+    <p class="lead">研发自测与 QA 验收可直接勾选以下核对项，确保 5 大业务场景与全部自动化测试基线逐项通过。</p>
+
+    <div id="qa-list" style="border:1px solid var(--border); border-radius:6px;">
+      <div class="check-row"><input type="checkbox" id="qa1" onchange="updateQA()"><label for="qa1"><strong>UAT-01 普通产品咨询：</strong>提交“批量采购有优惠吗？” → 归客服组、低优先级、不发通知、建议不编造价格。</label></div>
+      <div class="check-row"><input type="checkbox" id="qa2" onchange="updateQA()"><label for="qa2"><strong>UAT-02 重复扣款对照：</strong>A1002（2 笔）核实后归售后组/高优且网关新增 1 条告警、不声称已退款；A1001（1 笔）不判高优、不发通知、注明人工核实。</label></div>
+      <div class="check-row"><input type="checkbox" id="qa3" onchange="updateQA()"><label for="qa3"><strong>UAT-03 模型断线与恢复：</strong>配置不可达 <code>MODEL_BASE_URL</code> 提单 A1001 → 工单保存且显分析失败；恢复后重析成功调 <code>query_order</code>、归客服组/中优、不发通知。</label></div>
+      <div class="check-row"><input type="checkbox" id="qa4" onchange="updateQA()"><label for="qa4"><strong>UAT-04 通知异常四步连招：</strong>已成功单重析条数不变；<code>fail</code> 模式显失败原因且条数不变；切 <code>ok</code> 重试新增 1 条；<code>timeout</code> 30s 显“结果未知”、新增 1 条且无自动重发。</label></div>
+      <div class="check-row"><input type="checkbox" id="qa5" onchange="updateQA()"><label for="qa5"><strong>UAT-05 重启持久化与隔离：</strong>改状态写公开回复后 <code>docker compose down</code> 再 <code>up</code> 数据仍在；正确单号+错邮箱查不到；用户端响应无任何 AI 内部字段。</label></div>
+      <div class="check-row"><input type="checkbox" id="qa6" onchange="updateQA()"><label for="qa6"><strong>表单防连点与单号冲突拦截：</strong>提交期间按钮禁用防连点；相同内容二次新提交正常生成新工单；独立单号与正文单号冲突时前端弹窗先确认。</label></div>
+      <div class="check-row"><input type="checkbox" id="qa7" onchange="updateQA()"><label for="qa7"><strong>管理端解耦改派与历史保留：</strong>独立修改部门与负责人后，<code>ai_category</code> 与历史 <code>analysis_runs</code> 保持完整，事件流留痕且不触发重复告警。</label></div>
+      <div class="check-row"><input type="checkbox" id="qa8" onchange="updateQA()"><label for="qa8"><strong>自动化测试与安全基线：</strong><code>pytest</code> 全部通过（&ge;8 项，含通知三态）；代码库与前端静态资源扫描零 <code>MODEL_API_KEY</code> 泄露。</label></div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+  // Sidebar scroll-spy
+  const sections = document.querySelectorAll('section');
+  const navLinks = document.querySelectorAll('.nav-link');
+  window.addEventListener('scroll', () => {
+    let current = sections[0].id;
+    sections.forEach(sec => {
+      if (window.scrollY >= sec.offsetTop - 120) current = sec.id;
+    });
+    navLinks.forEach(a => {
+      a.classList.toggle('active', a.getAttribute('href') === '#' + current);
+    });
+  });
+
+  // Tabs
+  function switchTab(ev, tabId) {
+    const parent = ev.target.closest('section');
+    parent.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    parent.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    ev.target.classList.add('active');
+    document.getElementById(tabId).classList.add('active');
+  }
+
+  // Notification State Machine Simulator
+  let mockMode = 'ok';
+  let notifyStatus = 'NONE';
+  let mockMessages = 0;
+  let httpCalls = 0;
+
+  function renderSim() {
+    const statusMap = {
+      'NONE': '<span class="pill pill-neutral">NONE (未发送)</span>',
+      'SENT': '<span class="pill pill-ok">SENT (终态锁定)</span>',
+      'FAILED': '<span class="pill pill-err">FAILED (明确失败)</span>',
+      'UNKNOWN': '<span class="pill pill-warn">UNKNOWN (结果未知)</span>'
+    };
+    document.getElementById('sim-status').innerHTML = statusMap[notifyStatus];
+    document.getElementById('sim-msg-count').textContent = mockMessages + ' 条';
+    document.getElementById('sim-call-count').textContent = httpCalls + ' 次外呼 · 0 次自动重试';
+    document.getElementById('btn-retry').disabled = (notifyStatus === 'NONE' || notifyStatus === 'SENT');
+  }
+
+  function appendLog(msg) {
+    const box = document.getElementById('sim-log');
+    const now = new Date().toTimeString().slice(0, 8);
+    box.innerHTML += '\n[' + now + '] ' + msg;
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function setMockMode(m) {
+    mockMode = m;
+    ['ok', 'fail', 'timeout'].forEach(id => {
+      document.getElementById('mode-' + id).classList.toggle('active-mode', id === m);
+    });
+    appendLog('POST :9000/mode -> 网关切换为 [' + m + '] 模式。');
+  }
+
+  function executeHttpPost(triggerLabel) {
+    httpCalls += 1;
+    if (mockMode === 'ok') {
+      mockMessages += 1;
+      notifyStatus = 'SENT';
+      appendLog(triggerLabel + ' -> HTTP 200 {"code":0}。网关保存消息（累计 ' + mockMessages + ' 条），工单锁定为 SENT。');
+    } else if (mockMode === 'fail') {
+      notifyStatus = 'FAILED';
+      appendLog(triggerLabel + ' -> HTTP 500 明确失败。网关未保存消息（累计 ' + mockMessages + ' 条），记录 FAILED 允许人工重试。');
+    } else if (mockMode === 'timeout') {
+      mockMessages += 1;
+      notifyStatus = 'UNKNOWN';
+      appendLog(triggerLabel + ' -> 网关已保存消息（累计 ' + mockMessages + ' 条）并延迟 30s；后端 6s 硬超时中断且零重试，标记为 UNKNOWN。');
+    }
+    renderSim();
+  }
+
+  function simTriggerHigh() {
+    if (notifyStatus === 'SENT') {
+      appendLog('[幂等拦截] 事务检查 status=SENT，跳过发送，/messages 条数不变。');
+      return;
+    }
+    if (notifyStatus === 'UNKNOWN') {
+      appendLog('[悬挂态保护] 当前为 UNKNOWN，自动门控禁止重发，请管理员核对后手动决策。');
+      return;
+    }
+    executeHttpPost('首次高优告警外呼');
+  }
+
+  function simReanalyze() {
+    if (notifyStatus === 'SENT') {
+      appendLog('管理端重新分析（仍判高优）-> SQLite 事务检测到 SENT 锁，直接跳过，不发重复通知。');
+    } else if (notifyStatus === 'UNKNOWN') {
+      appendLog('管理端重新分析（仍判高优）-> 检测到 UNKNOWN 悬挂态，严禁自动重发，维持 UNKNOWN。');
+    } else if (notifyStatus === 'FAILED') {
+      appendLog('管理端重新分析（仍判高优）-> 保持 FAILED 状态，等待管理员显式点击“重试通知”。');
+    } else {
+      executeHttpPost('重新分析升级为高优首次外呼');
+    }
+  }
+
+  function simManualRetry() {
+    if (notifyStatus === 'SENT') {
+      appendLog('[HTTP 409 Conflict] 工单通知已为 SENT 终态，拒绝重复发送。');
+      return;
+    }
+    if (notifyStatus === 'UNKNOWN') {
+      const ok = window.confirm('该工单通知处于“结果未知”状态，下游网关可能已经收到消息。确认已核对接收端且需要手动补发吗？');
+      if (!ok) {
+        appendLog('管理员取消了对 UNKNOWN 通知的手动重试。');
+        return;
+      }
+    }
+    executeHttpPost('管理员手动重试外呼');
+  }
+
+  function simReset() {
+    mockMode = 'ok';
+    notifyStatus = 'NONE';
+    mockMessages = 0;
+    httpCalls = 0;
+    ['ok', 'fail', 'timeout'].forEach(id => {
+      document.getElementById('mode-' + id).classList.toggle('active-mode', id === 'ok');
+    });
+    document.getElementById('sim-log').textContent = '[已重置] 当前工单状态为 NONE，Mock 网关回到 ok 模式，/messages 清零。';
+    renderSim();
+  }
+
+  // QA Checklist counter
+  function updateQA() {
+    const inputs = document.querySelectorAll('#qa-list input[type="checkbox"]');
+    let done = 0;
+    inputs.forEach(inp => {
+      inp.closest('.check-row').classList.toggle('done', inp.checked);
+      if (inp.checked) done++;
+    });
+    document.getElementById('qa-progress').textContent = '已完成 ' + done + ' / ' + inputs.length;
+  }
+
+  renderSim();
+</script>
+<section aria-label="Implementation contracts">
+<h2>Implementation contracts</h2>
+<ul>
+<li>Recover an ambiguous submission with the same submission ID. A deliberate new submission uses a fresh ID.</li>
+<li>Use a 20-second default analysis deadline and a separate 6-second notification deadline. Verify timeout alignment through the Web entry point.</li>
+<li>Bind duplicate-charge evidence to the resolved order and current run. Preserve completed tool calls and known usage when analysis fails.</li>
+<li>Use a credential-free destination ID. The optional instrumented backend enables Phoenix. Default backend images omit tracing dependencies.</li>
+</ul>
+<p>Full contracts appear in <a href="AI_Ticket_System_PRD_v1.1.docx">PRD</a> and <a href="AI_Ticket_System_ADRs_v1.1.docx">ADRs</a>. The notification simulator illustrates receiver outcomes.</p>
+</section>
+</body>
+</html>
