@@ -148,10 +148,14 @@ class LangGraphAnalyzerAdapter:
                     return
                 request.on_tool_call(record)
 
+        # The request flag enforce_order_ownership gates the tool context's enforce_ownership.
         context = ToolExecutionContext(
             ticket_id=request.ticket_id,
             ticket_no=request.ticket_no,
             customer_email=request.customer_email,
+            enforce_ownership=request.enforce_order_ownership,
+            effective_order_id=request.effective_order_id,
+            verified_owner_email=request.verified_owner_email,
         )
         executor = RunToolExecutor(
             db_path=self._db_path,
