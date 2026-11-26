@@ -5,4 +5,40 @@
 3. Verify the affected behavior and callers. Check expected and failure outcomes through their normal entry points and expand checks for integration risk. Record exact commands, observed results, and gaps.
 4. Update [project status](status.md) when the outcome changes and use Conventional Commits.
 
-Build, run, and test commands will be recorded when runnable entry points exist.
+## Verified Build, Run, and Test Commands
+
+### Root Docker Compose
+
+- Start core stack (`web` on `127.0.0.1:3000`, `backend` on `127.0.0.1:8000`, `feishu-mock` on `127.0.0.1:9000`):
+  ```bash
+  docker compose up --build
+  ```
+- Start with the `observability` profile (adds Phoenix UI on `127.0.0.1:6006` and backend OTel/OpenInference instrumentation):
+  ```bash
+  BACKEND_BUILD_TARGET=observability ENABLE_TRACING=true OTEL_EXPORTER_OTLP_ENDPOINT=http://phoenix:6006/v1/traces docker compose --profile observability up --build -d
+  ```
+- Stop stack while preserving the `ticket_data` volume (omit `-v`):
+  ```bash
+  docker compose --profile observability down
+  ```
+
+### Component Checks and Builds
+
+- `backend/` (Python 3.12 via `uv`):
+  ```bash
+  uv run --python 3.12 pytest -v
+  ```
+- `feishu-mock/` (Python 3.12 via `uv`):
+  ```bash
+  uv run --python 3.12 pytest -v
+  ```
+- `frontend/` (Node / `pnpm`):
+  ```bash
+  node --test src/lib/orderParser.test.ts
+  pnpm typecheck && pnpm build
+  ```
+
+## Container & Local Observability Pitfalls
+
+- Install pinned `uv` inside `python:3.12-slim` via `pip install --no-cache-dir uv==<version>` rather than `COPY --from=ghcr.io/astral-sh/uv:...` to avoid GitHub Container Registry pull failures (`backend/Dockerfile`, `feishu-mock/Dockerfile`).
+- Set `PHOENIX_ENABLE_AUTH=false` on the loopback-bound `phoenix` Compose service when running local unauthenticated OTLP ingestion (`docker-compose.yml`).

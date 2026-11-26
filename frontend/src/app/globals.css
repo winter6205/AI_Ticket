@@ -1,0 +1,40 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: #faf9f6;
+    color: #262d31;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background-color: #ecf2ef;
+    color: #262d31;
+  }
+}
+
+@layer components {
+  .editorial-card {
+    @apply rounded-xl border border-hairline bg-white shadow-card;
+  }
+
+  .editorial-input {
+    @apply w-full rounded-lg border border-hairline bg-white px-3.5 py-2.5 text-sm text-ink-primary placeholder:text-ink-muted transition-colors focus:border-celadon focus:outline-none focus:ring-2 focus:ring-celadon-ring/60 disabled:cursor-not-allowed disabled:bg-stonewash disabled:text-ink-secondary;
+  }
+
+  .editorial-select {
+    @apply rounded-lg border border-hairline bg-white px-3 py-2 text-sm text-ink-primary transition-colors focus:border-celadon focus:outline-none focus:ring-2 focus:ring-celadon-ring/60 disabled:cursor-not-allowed disabled:bg-stonewash disabled:text-ink-secondary;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-celadon px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-celadon-hover focus:outline-none focus:ring-2 focus:ring-celadon-ring disabled:cursor-not-allowed disabled:opacity-55;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-hairline bg-white px-3.5 py-2 text-sm font-medium text-ink-primary transition-colors hover:bg-stonewash focus:outline-none focus:ring-2 focus:ring-celadon-ring disabled:cursor-not-allowed disabled:opacity-55;
+  }
+}

@@ -1,0 +1,58 @@
+services:
+  feishu-mock:
+    build:
+      context: ./feishu-mock
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:9000:9000"
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: ${BACKEND_BUILD_TARGET:-default}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ticket_data:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      MODEL_BASE_URL: ${MODEL_BASE_URL:-https://api.deepseek.com}
+      MODEL_API_KEY: ${MODEL_API_KEY:-}
+      MODEL_NAME: ${MODEL_NAME:-deepseek-flash}
+      FEISHU_WEBHOOK_URL: ${FEISHU_WEBHOOK_URL:-http://feishu-mock:9000/webhook}
+      ANALYSIS_DEADLINE_SECONDS: ${ANALYSIS_DEADLINE_SECONDS:-20}
+      DATABASE_PATH: /app/data/tickets.db
+      ENABLE_TRACING: ${ENABLE_TRACING:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_SERVICE_NAME: ai-ticket-backend
+    depends_on:
+      - feishu-mock
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:8000
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    profiles:
+      - observability
+    ports:
+      - "127.0.0.1:6006:6006"
+    environment:
+      PHOENIX_ENABLE_AUTH: "false"
+    restart: unless-stopped
+
+volumes:
+  ticket_data: {}

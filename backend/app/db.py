@@ -1,0 +1,205 @@
+"""SQLite WAL connection helper, schema DDL, and idempotent sandbox seeding."""
+
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from pathlib import Path
+import sqlite3
+
+from app.constants import DEPARTMENT_SEEDS
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS departments (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    default_assignee TEXT NOT NULL,
+    ai_category_key TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS mock_orders (
+    order_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mock_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    currency TEXT NOT NULL,
+    status TEXT NOT NULL,
+    paid_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_mock_payments_order_id
+    ON mock_payments(order_id);
+
+CREATE TABLE IF NOT EXISTS tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_no TEXT NOT NULL UNIQUE,
+    submission_id TEXT NOT NULL UNIQUE,
+    submission_fingerprint TEXT NOT NULL,
+    customer_name TEXT NOT NULL,
+    customer_email TEXT NOT NULL,
+    submitted_order_id TEXT,
+    effective_order_id TEXT,
+    order_source TEXT NOT NULL,
+    order_candidates_json TEXT NOT NULL,
+    original_receipt_json TEXT NOT NULL,
+    description TEXT NOT NULL,
+    status TEXT NOT NULL,
+    ai_category TEXT,
+    ai_priority TEXT,
+    ai_summary TEXT,
+    ai_suggestion TEXT,
+    analysis_status TEXT NOT NULL,
+    analysis_error TEXT,
+    latest_run_id INTEGER,
+    department_id TEXT REFERENCES departments(id),
+    assignee_name TEXT,
+    assignee_overridden INTEGER NOT NULL DEFAULT 0,
+    notification_status TEXT NOT NULL,
+    notification_error TEXT,
+    public_reply TEXT,
+    public_reply_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tickets_lookup
+    ON tickets(ticket_no, customer_email);
+
+CREATE TABLE IF NOT EXISTS analysis_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    run_no INTEGER NOT NULL,
+    trigger_type TEXT NOT NULL,
+    status TEXT NOT NULL,
+    model_name TEXT NOT NULL,
+    category TEXT,
+    priority TEXT,
+    summary TEXT,
+    suggestion TEXT,
+    error_message TEXT,
+    prompt_tokens INTEGER,
+    completion_tokens INTEGER,
+    total_tokens INTEGER,
+    estimated_cost_usd REAL,
+    latency_ms INTEGER,
+    created_at TEXT NOT NULL,
+    UNIQUE(ticket_id, run_no)
+);
+
+CREATE TABLE IF NOT EXISTS tool_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    seq_no INTEGER NOT NULL,
+    tool_name TEXT NOT NULL,
+    arguments_json TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    latency_ms INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tool_calls_run_id
+    ON tool_calls(run_id, seq_no);
+
+CREATE TABLE IF NOT EXISTS notification_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    event_type TEXT NOT NULL,
+    trigger_type TEXT NOT NULL,
+    destination_id TEXT NOT NULL,
+    payload_text TEXT NOT NULL,
+    status TEXT NOT NULL,
+    http_status INTEGER,
+    error_message TEXT,
+    latency_ms INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_notification_attempts_ticket_id
+    ON notification_attempts(ticket_id, id);
+
+CREATE TABLE IF NOT EXISTS ticket_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    event_type TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ticket_events_ticket_id
+    ON ticket_events(ticket_id, id);
+"""
+
+MOCK_ORDER_SEEDS = [
+    ("A1001", "已发货", "2026-11-26T08:00:00Z"),
+    ("A1002", "待发货", "2026-11-26T08:00:00Z"),
+]
+
+MOCK_PAYMENT_SEEDS = [
+    (1, "A1001", 19900, "CNY", "SUCCESS", "2026-11-26T08:00:00Z"),
+    (2, "A1002", 29900, "CNY", "SUCCESS", "2026-11-26T08:10:00Z"),
+    (3, "A1002", 29900, "CNY", "SUCCESS", "2026-11-26T08:11:00Z"),
+]
+
+
+def open_connection(db_path: str | Path) -> sqlite3.Connection:
+    """Open a SQLite connection configured for WAL concurrency and foreign keys."""
+    path_str = str(db_path)
+    if path_str != ":memory:":
+        Path(path_str).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(
+        path_str,
+        timeout=5.0,
+        isolation_level=None,
+        check_same_thread=False,
+    )
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA busy_timeout=5000;")
+    conn.execute("PRAGMA foreign_keys=ON;")
+    return conn
+
+
+@contextmanager
+def write_transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Wrap SQLite DML statements in a short BEGIN IMMEDIATE transaction."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    else:
+        conn.execute("COMMIT")
+
+
+def init_db(db_path: str | Path) -> None:
+    """Create schema tables and idempotently seed departments and sandbox fixtures."""
+    with closing(open_connection(db_path)) as conn:
+        conn.executescript(SCHEMA_SQL)
+        with write_transaction(conn):
+            conn.executemany(
+                """
+                INSERT OR IGNORE INTO departments (id, name, default_assignee, ai_category_key)
+                VALUES (?, ?, ?, ?)
+                """,
+                DEPARTMENT_SEEDS,
+            )
+            conn.executemany(
+                """
+                INSERT OR IGNORE INTO mock_orders (order_id, status, updated_at)
+                VALUES (?, ?, ?)
+                """,
+                MOCK_ORDER_SEEDS,
+            )
+            conn.executemany(
+                """
+                INSERT OR IGNORE INTO mock_payments (id, order_id, amount_cents, currency, status, paid_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                MOCK_PAYMENT_SEEDS,
+            )
