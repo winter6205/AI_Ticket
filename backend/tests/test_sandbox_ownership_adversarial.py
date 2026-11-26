@@ -20,14 +20,9 @@ from app.ai.sandbox_ownership import (
 from app.config import Settings
 from app.db import init_db, open_connection, write_transaction
 from app.seams import AnalysisOutcome, AnalysisRequest, ToolCallRecord
+from tests.conftest import initialize_sandbox_ownership
 
 _DENIAL = {"denied": True, "reason": "Order access denied"}
-
-
-def _initialize(db_path: str, owners: dict[str, str]) -> None:
-    with closing(open_connection(db_path)) as conn:
-        with write_transaction(conn):
-            initialize(conn, owners)
 
 
 def _make_settings() -> Settings:
@@ -131,7 +126,7 @@ class TestSandboxOwnershipAdversarial(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = str(Path(tmpdir) / "sandbox.db")
             init_db(db_path)
-            _initialize(db_path, {"A1001": "bob@example.test", "A1002": "alice@example.test"})
+            initialize_sandbox_ownership(db_path, {"A1001": "bob@example.test", "A1002": "alice@example.test"})
             persisted: list[ToolCallRecord] = []
 
             steps = [
@@ -196,7 +191,7 @@ class TestSandboxOwnershipAdversarial(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = str(Path(tmpdir) / "sandbox.db")
             init_db(db_path)
-            _initialize(db_path, {"A1001": "alice@example.test"})
+            initialize_sandbox_ownership(db_path, {"A1001": "alice@example.test"})
             with closing(open_connection(db_path)) as conn:
                 # Non-vacuous: the submitted order exists and is genuinely owned by the requester.
                 self.assertEqual(fetch_owner_email(conn, "A1001"), "alice@example.test")
@@ -253,7 +248,7 @@ class TestSandboxOwnershipAdversarial(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = str(Path(tmpdir) / "sandbox.db")
             init_db(db_path)
-            _initialize(db_path, {"A1002": "owner-sentinel@example.test"})
+            initialize_sandbox_ownership(db_path, {"A1002": "owner-sentinel@example.test"})
             persisted: list[ToolCallRecord] = []
 
             steps = [
@@ -306,7 +301,7 @@ class TestSandboxOwnershipAdversarial(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = str(Path(tmpdir) / "sandbox.db")
             init_db(db_path)
-            _initialize(db_path, {"A1002": "alice@example.test"})
+            initialize_sandbox_ownership(db_path, {"A1002": "alice@example.test"})
             with closing(open_connection(db_path)) as conn:
                 # Non-vacuous: the free-text customer email equals the stored owner.
                 self.assertEqual(fetch_owner_email(conn, "A1002"), "alice@example.test")
@@ -358,7 +353,7 @@ class TestSandboxOwnershipAdversarial(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = str(Path(tmpdir) / "sandbox.db")
             init_db(db_path)
-            _initialize(db_path, {"A1001": "alice@example.test"})
+            initialize_sandbox_ownership(db_path, {"A1001": "alice@example.test"})
 
             invalid_owners: list[dict[Any, Any]] = [
                 {123: "bob@example.test"},

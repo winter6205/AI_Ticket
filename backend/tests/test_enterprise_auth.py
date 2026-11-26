@@ -137,6 +137,9 @@ def test_admin_routes_enforce_the_access_matrix(
 def test_operator_login_through_callback_opens_the_queue(
     enterprise_client: TestClient, oidc_issuer
 ) -> None:
+    assert enterprise_client.get("/api/config").json() == {
+        "auth_mode": "enterprise"
+    }
     anonymous_session = enterprise_client.get("/api/auth/session").json()
     assert anonymous_session == {
         "auth_mode": "enterprise",
@@ -181,7 +184,6 @@ def test_identity_mapping_normalizes_claims_and_requires_subject() -> None:
     )
     assert identity.actor == "https://issuer.example#staff-9"
     assert identity.email == "operator@example.test"
-    assert identity.verified_email == "operator@example.test"
     assert identity.role == ROLE_OPERATOR
     assert identity.display_name == "Op"
 
@@ -192,7 +194,7 @@ def test_identity_mapping_normalizes_claims_and_requires_subject() -> None:
         groups_claim="groups",
     )
     assert customer.role == ROLE_CUSTOMER
-    assert customer.verified_email is None
+    assert customer.email_verified is False
 
     with pytest.raises(UnauthenticatedError):
         identity_from_claims(
@@ -211,7 +213,8 @@ def test_identity_accepts_supported_email_verified_claims(flag: object) -> None:
         staff_group=TEST_STAFF_GROUP,
         groups_claim="groups",
     )
-    assert identity.verified_email == "lin@example.test"
+    assert identity.email == "lin@example.test"
+    assert identity.email_verified is True
 
 
 def test_login_rejects_unsafe_return_to(enterprise_client: TestClient, oidc_issuer) -> None:
@@ -448,6 +451,7 @@ def test_enterprise_upgrade_preserves_a_populated_demo_database(
 
 
 def test_demo_mode_keeps_anonymous_flows(client: TestClient) -> None:
+    assert client.get("/api/config").json() == {"auth_mode": "demo"}
     assert client.get("/api/admin/tickets").status_code == 200
 
     created = client.post(

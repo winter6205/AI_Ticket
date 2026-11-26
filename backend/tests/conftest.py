@@ -1,7 +1,10 @@
 """Shared test fixtures and deterministic seam fakes for backend tests."""
 
 from collections.abc import Callable, Iterator
+from contextlib import closing
 from pathlib import Path
+import re
+import sqlite3
 import threading
 from typing import Any
 from urllib.parse import urlsplit
@@ -11,6 +14,7 @@ import httpx
 import pytest
 
 from app.config import Settings
+from app.db import open_connection
 from app.engine import TicketEngine
 from app.main import create_app
 from app.seams import (
@@ -145,6 +149,47 @@ class FakeMailer:
         if queued is not None:
             return queued
         return DeliveryOutcome(status="SENT", latency_ms=5)
+
+
+_TOKEN_PATTERN = re.compile(r"[?&]token=([A-Za-z0-9_\-]+)")
+
+
+def query_one(
+    settings: Settings, sql: str, params: tuple = ()
+) -> sqlite3.Row:
+    with closing(open_connection(settings.database_path)) as conn:
+        row = conn.execute(sql, params).fetchone()
+    assert row is not None
+    return row
+
+
+def query_all(
+    settings: Settings, sql: str, params: tuple = ()
+) -> list[sqlite3.Row]:
+    with closing(open_connection(settings.database_path)) as conn:
+        return conn.execute(sql, params).fetchall()
+
+
+def count_rows(settings: Settings, sql: str, params: tuple = ()) -> int:
+    return int(query_one(settings, sql, params)[0])
+
+
+def initialize_sandbox_ownership(
+    db_path: str, owners: dict[str, str]
+) -> None:
+    # Lazy import keeps the app.ai package out of the shared fixture load path.
+    from app.ai.sandbox_ownership import initialize
+    from app.db import write_transaction
+
+    with closing(open_connection(db_path)) as conn:
+        with write_transaction(conn):
+            initialize(conn, owners)
+
+
+def verification_token_from_mail(message: MailMessage) -> str:
+    match = _TOKEN_PATTERN.search(message.body)
+    assert match is not None, "verification link missing from mail body"
+    return match.group(1)
 
 
 def make_settings(tmp_path: Path, **overrides: Any) -> Settings:

@@ -15,12 +15,7 @@ from app.ai.sandbox_ownership import (
 )
 from app.ai.tools import RunToolExecutor, ToolExecutionContext
 from app.db import init_db, open_connection, write_transaction
-
-
-def _initialize(db_path: str, owners: dict[str, str]) -> None:
-    with closing(open_connection(db_path)) as conn:
-        with write_transaction(conn):
-            initialize(conn, owners)
+from tests.conftest import initialize_sandbox_ownership
 
 
 def _ownership_table_name(conn: sqlite3.Connection) -> str | None:
@@ -51,7 +46,7 @@ class TestSandboxOwnership(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = str(Path(tmpdir) / "sandbox.db")
             init_db(db_path)
-            _initialize(db_path, {" a1002 ": " Alice@Example.Test "})
+            initialize_sandbox_ownership(db_path, {" a1002 ": " Alice@Example.Test "})
 
             with closing(open_connection(db_path)) as conn:
                 self.assertEqual(fetch_owner_email(conn, "a1002"), "alice@example.test")
@@ -89,7 +84,7 @@ class TestSandboxOwnership(unittest.TestCase):
                 grants = conn.execute("SELECT COUNT(*) FROM sandbox_order_owners").fetchone()[0]
             self.assertEqual(grants, 0)
 
-            _initialize(db_path, {})
+            initialize_sandbox_ownership(db_path, {})
             executor = RunToolExecutor(
                 db_path=db_path,
                 context=_strict_context(
@@ -102,7 +97,7 @@ class TestSandboxOwnership(unittest.TestCase):
                 {"denied": True, "reason": "Order access denied"},
             )
 
-            _initialize(db_path, {"A1002": "alice@example.test"})
+            initialize_sandbox_ownership(db_path, {"A1002": "alice@example.test"})
             self.assertTrue(executor.query_order("A1002")["exists"])
 
             with closing(open_connection(db_path)) as conn:
@@ -121,7 +116,7 @@ class TestSandboxOwnership(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = str(Path(tmpdir) / "sandbox.db")
             init_db(db_path)
-            _initialize(db_path, {"A1002": "user@xn--fsqu00a.xn--0zwm56d"})
+            initialize_sandbox_ownership(db_path, {"A1002": "user@xn--fsqu00a.xn--0zwm56d"})
 
             with closing(open_connection(db_path)) as conn:
                 self.assertEqual(fetch_owner_email(conn, "A1002"), "user@例子.测试")
@@ -159,13 +154,13 @@ class TestSandboxOwnership(unittest.TestCase):
             db_path = str(Path(tmpdir) / "sandbox.db")
             init_db(db_path)
 
-            _initialize(db_path, {"A1001": "alice@example.test", "A1002": "alice@example.test"})
-            _initialize(db_path, {"A1001": "carol@example.test"})
+            initialize_sandbox_ownership(db_path, {"A1001": "alice@example.test", "A1002": "alice@example.test"})
+            initialize_sandbox_ownership(db_path, {"A1001": "carol@example.test"})
             with closing(open_connection(db_path)) as conn:
                 self.assertEqual(fetch_owner_email(conn, "A1001"), "carol@example.test")
                 self.assertIsNone(fetch_owner_email(conn, "A1002"))
 
-            _initialize(db_path, {})
+            initialize_sandbox_ownership(db_path, {})
             with closing(open_connection(db_path)) as conn:
                 self.assertIsNone(fetch_owner_email(conn, "A1001"))
                 self.assertIsNone(fetch_owner_email(conn, "A1002"))
@@ -176,7 +171,7 @@ class TestSandboxOwnership(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = str(Path(tmpdir) / "sandbox.db")
             init_db(db_path)
-            _initialize(db_path, {"A1001": "alice@example.test"})
+            initialize_sandbox_ownership(db_path, {"A1001": "alice@example.test"})
 
             invalid_cases: list[tuple[dict[str, str], str]] = [
                 ({"A9999": "bob@example.test"}, "A9999"),
@@ -254,7 +249,7 @@ class TestSandboxOwnership(unittest.TestCase):
                         ),
                     )
 
-            _initialize(db_path, {"A1002": "alice@example.test"})
+            initialize_sandbox_ownership(db_path, {"A1002": "alice@example.test"})
 
             with closing(open_connection(db_path)) as conn:
                 ticket = conn.execute(

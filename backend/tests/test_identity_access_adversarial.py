@@ -1,30 +1,29 @@
 """Adversarial coverage for concurrent confirmation and staff audit provenance."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from pathlib import Path
-import re
 from threading import Barrier
 import uuid
 
 from fastapi.testclient import TestClient
 
-from app.config import Settings
-from app.db import open_connection
 from app.engine import TicketEngine
 from app.schemas import TicketCreateRequest
-from app.seams import AnalysisOutcome, DeliveryOutcome, MailMessage
+from app.seams import AnalysisOutcome, DeliveryOutcome
 from tests.conftest import (
     FakeAnalyzerAdapter,
     FakeMailer,
     StubNotifierAdapter,
     TEST_PUBLIC_ORIGIN,
     complete_login,
+    count_rows,
     make_enterprise_settings,
+    query_all,
+    query_one,
+    verification_token_from_mail,
 )
 
 DEFAULT_EMAIL = "lin@example.test"
-_TOKEN_PATTERN = re.compile(r"[?&]token=([A-Za-z0-9_\-]+)")
 _CONFIRMATION_THREADS = 4
 _MANUAL_EVENT_TYPES = {
     "STATUS_CHANGED",
@@ -38,28 +37,6 @@ _AUTOMATIC_EVENT_TYPES = {
     "NOTIFICATION_FAILED",
     "NOTIFICATION_SENT",
 }
-
-
-def _verification_token(message: MailMessage) -> str:
-    match = _TOKEN_PATTERN.search(message.body)
-    assert match is not None, "verification link missing from mail body"
-    return match.group(1)
-
-
-def _fetchone(settings: Settings, sql: str, params: tuple = ()):
-    with closing(open_connection(settings.database_path)) as conn:
-        row = conn.execute(sql, params).fetchone()
-    assert row is not None
-    return row
-
-
-def _fetchall(settings: Settings, sql: str, params: tuple = ()):
-    with closing(open_connection(settings.database_path)) as conn:
-        return conn.execute(sql, params).fetchall()
-
-
-def _count(settings: Settings, sql: str, params: tuple = ()) -> int:
-    return int(_fetchone(settings, sql, params)[0])
 
 
 def test_concurrent_confirmations_bind_the_mailbox_once(
@@ -86,12 +63,12 @@ def test_concurrent_confirmations_bind_the_mailbox_once(
             order_id="A1002",
         )
     )
-    token = _verification_token(fake_mailer.messages[0])
-    ticket = _fetchone(
+    token = verification_token_from_mail(fake_mailer.messages[0])
+    ticket = query_one(
         settings, "SELECT id FROM tickets WHERE ticket_no = ?", (receipt.ticket_no,)
     )
     ticket_id = int(ticket["id"])
-    runs_before = _count(
+    runs_before = count_rows(
         settings,
         "SELECT COUNT(*) FROM analysis_runs WHERE ticket_id = ?",
         (ticket_id,),
@@ -110,7 +87,7 @@ def test_concurrent_confirmations_bind_the_mailbox_once(
     assert outcomes.count("verified") == 1
     assert outcomes.count("already_verified") == _CONFIRMATION_THREADS - 1
 
-    bound = _fetchone(
+    bound = query_one(
         settings,
         "SELECT verified_email, email_verified_at FROM tickets WHERE id = ?",
         (ticket_id,),
@@ -118,7 +95,7 @@ def test_concurrent_confirmations_bind_the_mailbox_once(
     assert bound["verified_email"] == DEFAULT_EMAIL
     assert bound["email_verified_at"] is not None
 
-    verified_events = _fetchall(
+    verified_events = query_all(
         settings,
         "SELECT * FROM ticket_events WHERE ticket_id = ? AND event_type = 'EMAIL_VERIFIED'",
         (ticket_id,),
@@ -127,14 +104,14 @@ def test_concurrent_confirmations_bind_the_mailbox_once(
     assert verified_events[0]["actor"] == "customer"
     assert token not in verified_events[0]["payload_json"]
 
-    verification = _fetchone(
+    verification = query_one(
         settings,
         "SELECT consumed_at FROM ticket_email_verifications WHERE ticket_id = ?",
         (ticket_id,),
     )
     assert verification["consumed_at"] is not None
     assert (
-        _count(
+        count_rows(
             settings,
             "SELECT COUNT(*) FROM analysis_runs WHERE ticket_id = ?",
             (ticket_id,),

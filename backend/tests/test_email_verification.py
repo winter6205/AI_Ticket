@@ -1,9 +1,9 @@
 """Customer mailbox verification, resend lifecycle, and enterprise startup wiring."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
 from pathlib import Path
-import re
 import sqlite3
 import uuid
 
@@ -27,13 +27,16 @@ from tests.conftest import (
     StubNotifierAdapter,
     TEST_PUBLIC_ORIGIN,
     complete_login,
+    count_rows,
     make_enterprise_settings,
     make_settings,
+    query_all,
+    query_one,
+    verification_token_from_mail,
 )
 
 DEFAULT_EMAIL = "lin@example.test"
 LOOKUP_NOT_FOUND = "未找到匹配的工单，请核对工单编号与邮箱"
-_TOKEN_PATTERN = re.compile(r"[?&]token=([A-Za-z0-9_\-]+)")
 
 VERIFY_URL = "/api/public/tickets/verify-email"
 RESEND_URL = "/api/public/tickets/verification/resend"
@@ -58,26 +61,6 @@ def _submit(client: TestClient, **overrides: str) -> tuple[dict, dict]:
     return response.json(), body
 
 
-def _fetchone(
-    settings: Settings, sql: str, params: tuple = ()
-) -> sqlite3.Row:
-    with closing(open_connection(settings.database_path)) as conn:
-        row = conn.execute(sql, params).fetchone()
-    assert row is not None
-    return row
-
-
-def _fetchall(
-    settings: Settings, sql: str, params: tuple = ()
-) -> list[sqlite3.Row]:
-    with closing(open_connection(settings.database_path)) as conn:
-        return conn.execute(sql, params).fetchall()
-
-
-def _count(settings: Settings, sql: str, params: tuple = ()) -> int:
-    return int(_fetchone(settings, sql, params)[0])
-
-
 def _table_exists(settings: Settings, table_name: str) -> bool:
     with closing(open_connection(settings.database_path)) as conn:
         row = conn.execute(
@@ -87,14 +70,8 @@ def _table_exists(settings: Settings, table_name: str) -> bool:
     return row is not None
 
 
-def _token_from_message(message: MailMessage) -> str:
-    match = _TOKEN_PATTERN.search(message.body)
-    assert match is not None, "verification link missing from mail body"
-    return match.group(1)
-
-
 def _ticket_row(settings: Settings, ticket_no: str) -> sqlite3.Row:
-    return _fetchone(
+    return query_one(
         settings, "SELECT * FROM tickets WHERE ticket_no = ?", (ticket_no,)
     )
 
@@ -102,7 +79,7 @@ def _ticket_row(settings: Settings, ticket_no: str) -> sqlite3.Row:
 def _ticket_events(
     settings: Settings, ticket_id: int, event_type: str
 ) -> list[sqlite3.Row]:
-    return _fetchall(
+    return query_all(
         settings,
         "SELECT * FROM ticket_events WHERE ticket_id = ? AND event_type = ? ORDER BY id",
         (ticket_id, event_type),
@@ -130,7 +107,7 @@ def test_enterprise_submission_creates_unverified_ticket_and_one_verification_ma
     assert ticket["verified_email"] is None
     assert ticket["email_verified_at"] is None
 
-    verification = _fetchone(
+    verification = query_one(
         enterprise_settings,
         "SELECT * FROM ticket_email_verifications WHERE ticket_id = ?",
         (ticket["id"],),
@@ -143,7 +120,7 @@ def test_enterprise_submission_creates_unverified_ticket_and_one_verification_ma
     assert message.recipient == DEFAULT_EMAIL
     assert receipt["ticket_no"] in message.body
     assert f"{TEST_PUBLIC_ORIGIN}/verify-email?token=" in message.body
-    token = _token_from_message(message)
+    token = verification_token_from_mail(message)
     assert verification["token_hash"] == hash_verification_token(token)
     assert verification["token_hash"] != token
 
@@ -166,6 +143,67 @@ def test_enterprise_submission_creates_unverified_ticket_and_one_verification_ma
     assert len(fake_analyzer.requests) == 1
 
 
+def test_parallel_same_key_submission_mails_one_verification_link(
+    enterprise_client: TestClient,
+    enterprise_settings: Settings,
+    fake_analyzer: FakeAnalyzerAdapter,
+    fake_mailer: FakeMailer,
+) -> None:
+    body = _submission_body()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(enterprise_client.post, "/api/public/tickets", json=body)
+            for _ in range(2)
+        ]
+        responses = [future.result() for future in futures]
+
+    assert sorted(response.status_code for response in responses) == [200, 201]
+    assert responses[0].json() == responses[1].json()
+    ticket = _ticket_row(enterprise_settings, responses[0].json()["ticket_no"])
+    assert count_rows(enterprise_settings, "SELECT COUNT(*) FROM tickets") == 1
+    assert (
+        count_rows(
+            enterprise_settings,
+            "SELECT COUNT(*) FROM ticket_email_verifications WHERE ticket_id = ?",
+            (ticket["id"],),
+        )
+        == 1
+    )
+    assert len(fake_mailer.messages) == 1
+    assert len(fake_analyzer.requests) == 1
+
+
+def test_enterprise_submission_canonicalizes_mixed_case_and_idn_mailboxes(
+    enterprise_client: TestClient,
+    enterprise_settings: Settings,
+    fake_mailer: FakeMailer,
+) -> None:
+    ascii_receipt, _ = _submit(enterprise_client, email="Lin.User@Example.TEST")
+    ascii_ticket = _ticket_row(enterprise_settings, ascii_receipt["ticket_no"])
+    assert ascii_ticket["customer_email"] == "lin.user@example.test"
+    assert fake_mailer.messages[0].recipient == "lin.user@example.test"
+    verification = query_one(
+        enterprise_settings,
+        "SELECT email FROM ticket_email_verifications WHERE ticket_id = ?",
+        (ascii_ticket["id"],),
+    )
+    assert verification["email"] == "lin.user@example.test"
+    lookup = enterprise_client.get(
+        "/api/public/tickets/lookup",
+        params={
+            "ticket_no": ascii_receipt["ticket_no"].lower(),
+            "email": "LIN.USER@EXAMPLE.TEST",
+        },
+    )
+    assert lookup.status_code == 200
+    assert set(lookup.json()) == set(PUBLIC_TICKET_FIELDS)
+
+    idn_receipt, _ = _submit(enterprise_client, email="Lin@Bücher.Example")
+    idn_ticket = _ticket_row(enterprise_settings, idn_receipt["ticket_no"])
+    assert idn_ticket["customer_email"] == "lin@bücher.example"
+    assert fake_mailer.messages[1].recipient == "lin@bücher.example"
+
+
 def test_verification_binds_mailbox_without_analysis_and_reanalysis_uses_it(
     enterprise_client: TestClient,
     enterprise_settings: Settings,
@@ -174,9 +212,9 @@ def test_verification_binds_mailbox_without_analysis_and_reanalysis_uses_it(
     oidc_issuer,
 ) -> None:
     receipt, _ = _submit(enterprise_client)
-    token = _token_from_message(fake_mailer.messages[0])
+    token = verification_token_from_mail(fake_mailer.messages[0])
     ticket = _ticket_row(enterprise_settings, receipt["ticket_no"])
-    runs_before = _count(
+    runs_before = count_rows(
         enterprise_settings,
         "SELECT COUNT(*) FROM analysis_runs WHERE ticket_id = ?",
         (ticket["id"],),
@@ -196,7 +234,7 @@ def test_verification_binds_mailbox_without_analysis_and_reanalysis_uses_it(
     assert len(verified_events) == 1
     assert verified_events[0]["actor"] == "customer"
     assert (
-        _count(
+        count_rows(
             enterprise_settings,
             "SELECT COUNT(*) FROM analysis_runs WHERE ticket_id = ?",
             (ticket["id"],),
@@ -257,7 +295,7 @@ def test_expired_token_is_gone_and_resend_rotates_the_link(
     )
     with TestClient(app) as client:
         receipt, _ = _submit(client)
-        old_token = _token_from_message(fake_mailer.messages[0])
+        old_token = verification_token_from_mail(fake_mailer.messages[0])
 
         with closing(open_connection(settings.database_path)) as conn:
             conn.execute(
@@ -275,9 +313,9 @@ def test_expired_token_is_gone_and_resend_rotates_the_link(
         assert resend.status_code == 202
         assert resend.json() == {"status": "sent"}
         assert len(fake_mailer.messages) == 2
-        new_token = _token_from_message(fake_mailer.messages[1])
+        new_token = verification_token_from_mail(fake_mailer.messages[1])
         assert new_token != old_token
-        rotated = _fetchone(
+        rotated = query_one(
             settings,
             "SELECT token_hash, expires_at FROM ticket_email_verifications",
         )
@@ -328,7 +366,7 @@ def test_resend_requires_the_lookup_pair_and_stops_after_verification(
     assert wrong_number.json() == lookup_wrong.json()
     assert len(fake_mailer.messages) == 1
 
-    token = _token_from_message(fake_mailer.messages[0])
+    token = verification_token_from_mail(fake_mailer.messages[0])
     assert (
         enterprise_client.post(VERIFY_URL, json={"token": token}).status_code == 200
     )
@@ -388,10 +426,10 @@ def test_enterprise_upgrade_preserves_legacy_ticket_and_binds_after_resend(
     )
     legacy_ticket = _ticket_row(demo_settings, legacy_receipt.ticket_no)
     ticket_id = int(legacy_ticket["id"])
-    runs_before = _count(
+    runs_before = count_rows(
         demo_settings, "SELECT COUNT(*) FROM analysis_runs WHERE ticket_id = ?", (ticket_id,)
     )
-    events_before = _count(
+    events_before = count_rows(
         demo_settings, "SELECT COUNT(*) FROM ticket_events WHERE ticket_id = ?", (ticket_id,)
     )
 
@@ -407,7 +445,7 @@ def test_enterprise_upgrade_preserves_legacy_ticket_and_binds_after_resend(
         assert preserved["verified_email"] is None
         assert preserved["customer_email"] == DEFAULT_EMAIL
         assert (
-            _count(
+            count_rows(
                 enterprise_settings,
                 "SELECT COUNT(*) FROM analysis_runs WHERE ticket_id = ?",
                 (ticket_id,),
@@ -415,7 +453,7 @@ def test_enterprise_upgrade_preserves_legacy_ticket_and_binds_after_resend(
             == runs_before
         )
         assert (
-            _count(
+            count_rows(
                 enterprise_settings,
                 "SELECT COUNT(*) FROM ticket_events WHERE ticket_id = ?",
                 (ticket_id,),
@@ -440,7 +478,7 @@ def test_enterprise_upgrade_preserves_legacy_ticket_and_binds_after_resend(
             json={"ticket_no": legacy_receipt.ticket_no, "email": DEFAULT_EMAIL},
         )
         assert resend.status_code == 202
-        token = _token_from_message(fake_mailer.messages[0])
+        token = verification_token_from_mail(fake_mailer.messages[0])
         assert client.post(VERIFY_URL, json={"token": token}).status_code == 200
 
         after_verification = _reanalyze(client, legacy_receipt.ticket_no)
@@ -467,7 +505,7 @@ def test_demo_submission_sends_no_verification_and_keeps_anonymous_flow(
         assert set(receipt) == set(PUBLIC_TICKET_FIELDS)
         assert fake_mailer.messages == []
         assert (
-            _count(settings, "SELECT COUNT(*) FROM ticket_email_verifications") == 0
+            count_rows(settings, "SELECT COUNT(*) FROM ticket_email_verifications") == 0
         )
         assert _table_exists(settings, "sandbox_order_owners") is False
 
@@ -514,7 +552,7 @@ def test_mail_failure_keeps_the_ticket_and_resend_recovers(
         assert set(receipt) == set(PUBLIC_TICKET_FIELDS)
         assert _ticket_row(settings, receipt["ticket_no"])["verified_email"] is None
         assert len(fake_mailer.messages) == 1
-        failed_token = _token_from_message(fake_mailer.messages[0])
+        failed_token = verification_token_from_mail(fake_mailer.messages[0])
 
         ticket = _ticket_row(settings, receipt["ticket_no"])
         failed_events = _ticket_events(
@@ -531,7 +569,7 @@ def test_mail_failure_keeps_the_ticket_and_resend_recovers(
         )
         assert resend.status_code == 202
         assert len(fake_mailer.messages) == 2
-        recovered_token = _token_from_message(fake_mailer.messages[1])
+        recovered_token = verification_token_from_mail(fake_mailer.messages[1])
         assert recovered_token != failed_token
         assert (
             client.post(VERIFY_URL, json={"token": recovered_token}).status_code
@@ -556,6 +594,9 @@ def test_enterprise_startup_validates_and_reconciles_sandbox_order_owners(
         TicketEngine(
             invalid.database_path, fake_analyzer, stub_notifier, invalid
         )
+
+    demo = make_settings(tmp_path)
+    TicketEngine(demo.database_path, fake_analyzer, stub_notifier, demo)
 
     settings = make_enterprise_settings(
         tmp_path,
