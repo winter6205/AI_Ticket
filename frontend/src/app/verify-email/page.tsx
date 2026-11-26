@@ -13,8 +13,8 @@ import {
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
-import { useAuthSession } from "@/components/AuthSessionProvider";
 import { ApiError, verifyEmailToken } from "@/lib/api";
+import { usePublicConfig } from "@/lib/usePublicConfig";
 
 type VerificationView =
   | { kind: "idle" }
@@ -36,7 +36,7 @@ export default function VerifyEmailPage() {
 function VerifyEmailContent() {
   const searchParams = useSearchParams();
   const token = (searchParams.get("token") ?? "").trim();
-  const { session, isLoading, error, refresh } = useAuthSession();
+  const authMode = usePublicConfig();
   const [view, setView] = useState<VerificationView>({ kind: "idle" });
 
   async function handleConfirm() {
@@ -66,29 +66,7 @@ function VerifyEmailContent() {
     }
   }
 
-  if (isLoading) {
-    return (
-      <VerifyCard>
-        <LoadingBody text="正在加载验证页面…" />
-      </VerifyCard>
-    );
-  }
-
-  if (!session) {
-    return (
-      <VerifyCard>
-        <StateBlock
-          tone="error"
-          icon={<AlertCircle className="h-5 w-5" strokeWidth={1.8} />}
-          title="无法获取验证配置"
-          description={error ?? "验证服务暂不可用，请稍后重试。"}
-        />
-        <Footer onRetry={() => void refresh()} />
-      </VerifyCard>
-    );
-  }
-
-  if (session.auth_mode === "demo") {
+  if (authMode === "demo") {
     return (
       <VerifyCard>
         <StateBlock

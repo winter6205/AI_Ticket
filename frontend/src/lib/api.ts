@@ -8,6 +8,7 @@ import type {
   Department,
   EmailVerificationResult,
   PatchTicketPayload,
+  PublicConfig,
   PublicTicketView,
   RetryNotificationPayload,
   VerificationResendResult,
@@ -241,6 +242,13 @@ export async function retryTicketNotification(
       body: JSON.stringify(payload),
     },
   );
+  return data;
+}
+
+export async function fetchPublicConfig(): Promise<PublicConfig> {
+  const { data } = await requestJson<PublicConfig>("/api/config", {
+    method: "GET",
+  });
   return data;
 }
 

@@ -15,6 +15,10 @@ export interface AuthSession {
   display_name: string | null;
 }
 
+export interface PublicConfig {
+  auth_mode: AuthMode;
+}
+
 export type EmailVerificationStatus = "verified" | "already_verified";
 
 export interface EmailVerificationResult {

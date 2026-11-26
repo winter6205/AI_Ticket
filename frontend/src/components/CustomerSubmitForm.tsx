@@ -23,8 +23,8 @@ import {
 import { formatDateTime } from "@/lib/format";
 import { extractOrderCandidates } from "@/lib/orderParser";
 import type { CreateTicketPayload, PublicTicketView } from "@/lib/types";
+import { usePublicConfig } from "@/lib/usePublicConfig";
 import { StatusBadge } from "./Badges";
-import { useAuthSession } from "./AuthSessionProvider";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -45,8 +45,7 @@ interface CustomerSubmitFormProps {
 }
 
 export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
-  const { session } = useAuthSession();
-  const isEnterprise = session?.auth_mode === "enterprise";
+  const isEnterprise = usePublicConfig() === "enterprise";
 
   const [submissionId, setSubmissionId] = useState<string>("");
   const [customerName, setCustomerName] = useState("");
