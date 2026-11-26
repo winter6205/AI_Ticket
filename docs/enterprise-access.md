@@ -11,6 +11,10 @@ are recorded in the [ADRs](architecture/AI_Ticket_System_ADRs_v1.1.docx).
 - `AUTH_MODE=enterprise`: staff sign-in and admin authorization are enforced; customers
   remain anonymous on the public endpoints.
 
+Both profiles expose `GET /api/config`, which returns only `{"auth_mode": "demo" |
+"enterprise"}`. Customer pages use it to render profile-specific guidance without touching
+the staff session or its cookie.
+
 Run the enterprise pilot with the dedicated volume override:
 
 ```bash
