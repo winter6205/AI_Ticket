@@ -1,0 +1,9 @@
+# Enterprise pilot override: run the stack with a separate backend volume.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.enterprise.yml up --build
+services:
+  backend:
+    volumes:
+      - enterprise_ticket_data:/app/data
+
+volumes:
+  enterprise_ticket_data: {}

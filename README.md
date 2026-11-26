@@ -24,6 +24,17 @@ To build the backend with optional OpenTelemetry/OpenInference instrumentation a
 BACKEND_BUILD_TARGET=observability ENABLE_TRACING=true OTEL_EXPORTER_OTLP_ENDPOINT=http://phoenix:6006/v1/traces docker compose --profile observability up --build -d
 ```
 
+### Enterprise Pilot
+
+Staff OIDC sign-in and customer mailbox verification are available as an optional profile;
+the default demo above is unchanged. See [Enterprise access](docs/enterprise-access.md) for
+OIDC client registration, staff group mapping, and verification mail settings. Start the
+pilot with its separate `enterprise_ticket_data` volume:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.enterprise.yml up --build
+```
+
 ### Stopping the Stack
 
 Stop containers while preserving the `ticket_data` SQLite volume (omit `-v`):
