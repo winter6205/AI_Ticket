@@ -412,3 +412,16 @@ Context. The notification simulator has one delivery mode and one in-memory inbo
 Decision. Keep the default demonstration and optional enterprise deployment on one main branch. Run model outages, simulator mode changes and restart exercises in a separate Compose project with its own host ports, SQLite volume and simulator. A host-side runner owns disruptive operations and cleanup, including restoration of the prior configuration and simulator mode on handled failures.
 
 Consequences. Acceptance requires additional local resources and a separate startup procedure. Verify isolation by running a normal submission in the default environment during an acceptance fault. Ordinary walkthroughs continue to use real submissions and identify receiver evidence by ticket number.
+
+## ADR-009 \| Additive SSE Reanalysis Stream and Demo-Only Simulator Fault Controls
+
+Status: Accepted (2026-11-27)
+
+Context. Synchronous analysis execution (ADR-004) keeps single-host deployment simple and preserves deterministic SQLite transaction boundaries, but leaves operators waiting behind a static spinner during manual reanalysis without visibility into live LangGraph tool lookups and validation steps. Separately, ADR-008 isolates automated fault-injection runs into a dedicated Compose project, while interactive demo operators still need a safe, browser-accessible way to observe `FAILED` retry and `UNKNOWN` timeout reconciliation against the local `feishu-mock` container without issuing host CLI commands.
+
+Decision.
+1. Preserve the existing synchronous `POST /api/admin/tickets/{ticket_no}/reanalyze` contract unchanged. Add an additive operator-only Server-Sent Events (SSE) endpoint (`POST /api/admin/tickets/{ticket_no}/reanalyze/stream`) that observes progress callbacks from `TicketEngine` and `AnalyzerSeam` during execution. All persistence, single active-analysis 409 locking, deadline enforcement, `max_retries=0`, and notification state-machine transitions remain owned by `TicketEngine` in short SQLite WAL transactions; no worker queue or checkpoint store is introduced.
+2. Extend the demo-only server-side receiver proxy in Next.js to allow inspecting and switching the fixed internal `feishu-mock` delivery mode (`ok` / `fail` / `timeout`) strictly when `AUTH_MODE=demo`. The route never accepts caller-supplied upstream URLs, returns HTTP `404` when `AUTH_MODE=enterprise`, displays a persistent UI indicator whenever the demo simulator is in a non-`ok` mode, and never interacts with the isolated acceptance Compose project (`scripts/docker-compose.walkthrough.yml`).
+
+Consequences. Operators gain real-time visibility into AI tool calls, validation, routing, and notification outcomes without breaking existing clients, tests, or ADR-004 simplicity. Demo fault drills are self-contained inside the browser while enterprise deployments retain strict read/auth isolation and automated acceptance runs remain isolated under ADR-008. Because the demo simulator mode is process-global within the default Compose stack, concurrent demo browser sessions share that simulator state; the persistent non-`ok` banner mitigates accidental carry-over.
+

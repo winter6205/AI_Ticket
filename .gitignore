@@ -1,5 +1,8 @@
 /docs/archive/
 /docs/plans/
+/docs/wayfinder/
+/local-only/
+.playwright-cli/
 .env
 .env.*
 !.env.example

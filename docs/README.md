@@ -7,6 +7,7 @@
 - [Architecture decisions](architecture/AI_Ticket_System_ADRs_v1.1.md)
 - [System walkthrough](walkthrough/AI_Ticket_System_Walkthrough.html)
 - [MVP specification](specs/mvp.md)
+- [Interactive triage workbench specification](specs/interactive-triage-workbench.md)
 - [Enterprise access](enterprise-access.md)
 
 ## Project workflow

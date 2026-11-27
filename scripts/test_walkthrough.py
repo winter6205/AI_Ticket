@@ -144,3 +144,17 @@ class WalkthroughTests(unittest.TestCase):
              patch.object(walkthrough, 'compose'), patch.object(walkthrough, 'ready'):
             walkthrough.check_persistence(report, 'TKT-20261127-0001')
         self.assertTrue(report.success)
+
+    def test_compose_uses_scripts_walkthrough_overlay(self):
+        from unittest.mock import MagicMock, patch
+        overlay = walkthrough.ROOT / 'scripts' / 'docker-compose.walkthrough.yml'
+        self.assertTrue(overlay.is_file())
+        completed = MagicMock(returncode=0)
+        with patch.object(walkthrough.subprocess, 'run', return_value=completed) as run:
+            walkthrough.compose('ps')
+        args, kwargs = run.call_args
+        self.assertEqual(
+            args[0],
+            ['docker', 'compose', '-p', walkthrough.PROJECT, '-f', 'docker-compose.yml', '-f', 'scripts/docker-compose.walkthrough.yml', 'ps'],
+        )
+        self.assertEqual(kwargs['cwd'], walkthrough.ROOT)

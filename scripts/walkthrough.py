@@ -88,7 +88,7 @@ def compose(*args, fault=False):
     env.update(PORTS)
     if fault:
         env["MODEL_BASE_URL"] = "http://127.0.0.1:1"
-    result = subprocess.run(["docker", "compose", "-p", PROJECT, "-f", "docker-compose.yml", "-f", "docker-compose.walkthrough.yml", *args], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    result = subprocess.run(["docker", "compose", "-p", PROJECT, "-f", "docker-compose.yml", "-f", "scripts/docker-compose.walkthrough.yml", *args], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if result.returncode:
         raise RunError(f"Compose {' '.join(args)} failed (exit {result.returncode}); inspect Docker availability and port conflicts")
 
