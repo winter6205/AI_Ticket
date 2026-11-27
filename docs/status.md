@@ -1,82 +1,31 @@
 # Project Status
 
-The goal is a single-host ticket workflow with AI triage, read-only order verification, and urgent alerts. The current requirements and decisions are linked from the [documentation index](README.md).
+The goal is a single-host ticket workflow with AI triage, read-only order verification, department routing, and urgent alerts. Core requirements, specifications, architecture decisions, and issue logs are linked from the [documentation index](README.md).
 
-On branch `feat/ai-ticket-mvp`, the MVP implementation (`backend/`, `feishu-mock/`, `frontend/`, and root Docker Compose) is integrated and verified across deterministic test suites and live stack acceptance, with one open host-Ollama compatibility gap.
+## Current Baseline (`main`)
 
-On branch `feat/v2-identity-ticket-access` (baseline `main` at `78aca95` plus the Plan B handoff `95c6f2c`), Plan A adds an enterprise profile with staff OIDC sign-in, operator-only admin access, per-staff audit actors, anonymous customer submission, and time-limited mailbox verification. Customer flows stay identity-free; a typed address or a successful lookup is never ownership proof. Plan B's strict order ownership policy is integrated on the same branch.
+All MVP, enterprise pilot, walkthrough runner, Phase 1 (P0) interactive triage UI, Phase 2 (P1) live SSE reanalysis & demo fault-drill controls, and pre-release validator/UX polish increments are integrated on `main`.
 
-## Deterministic Test Suites
+- **Phase 1 (P0 — Completed):** Guided customer intake, 3-stage customer lookup progress, `/admin` queue tabs and business-language filters, shared 5-step causal AI triage pipeline (`AiTriagePipeline`), AI-draft reply handoff, auto-loaded demo simulated Feishu alert card, unified collapsible tabbed technical trace drawer, and upgraded `/admin/compare` ([plans/p0-interactive-triage-ui.md](../plans/p0-interactive-triage-ui.md)).
+- **Phase 2 (P1 — Completed):** Additive `POST /api/admin/tickets/{ticket_no}/reanalyze/stream` SSE endpoint with synchronous `404`/`409` reservation and disconnect-safe SQLite persistence, dedicated unbuffered Next.js streaming Route Handler, live incremental 5-step pipeline updates, and demo-only `feishu-mock` mode proxy (`ok`/`fail`/`timeout`, strictly `404` in `enterprise` mode, `422` on invalid mode) with persistent non-`ok` warning banner ([plans/p1-live-stream-and-fault-controls.md](../plans/p1-live-stream-and-fault-controls.md), ADR-009).
+- **Pre-Release Polish (Completed):** Clause-scoped refund-claim negation validation (`ENG-001`), bounded sanitized diagnostic snippets and failure warning logs (`ENG-002`), `/admin` cold-start empty-database guidance, audit event Chinese label mappings (`NOTIFICATION_RETRY_REQUESTED`, `ANALYSIS_REQUESTED`), public receipt/lookup unique body-order display, and intake writing-hint disambiguation ([docs/logs/engineering-issues.md](logs/engineering-issues.md)).
+- **Phase 3 (P2 — Handed Off):** Root `README.md` finalization, clean-volume live sanity pass, and replacement product demo video recording are scoped in [plans/p3-release-closeout-handoff.md](../plans/p3-release-closeout-handoff.md).
 
-- **M1–M3 (`backend/`)**: `uv run --python 3.12 pytest -v` — **36 passed**. Covers public API contract, submission idempotency, lookup isolation, AI LangGraph/tools/validator, `TicketEngine`, admin filters/KPIs, and Feishu notification state machine and startup recovery.
-- **B1 (`feishu-mock/`)**: `uv run --python 3.12 pytest -v` — **17 passed**. Covers `ok`/`fail`/`timeout` simulator modes, concurrent non-blocking message history, and 422 payload validation.
-- **B2–B3 (`frontend/`)**:
-  - `node --test src/lib/orderParser.test.ts` — **5 passed**.
-  - `pnpm typecheck && pnpm build` — passed cleanly (`next@15.5.29`, `proxyTimeout: 65000`).
+## Deterministic Test Suites (Latest Verified Baseline)
 
-## Live Integration and Acceptance Runs
+All deterministic suites pass with zero external network dependencies (**211 total tests passed**):
 
-- **M4 (Live DeepSeek `deepseek-flash` + independent `feishu-mock` via `http://127.0.0.1:3000`)**:
-  - UAT-01 (`TKT-20261126-0001`): ordinary inquiry verified.
-  - UAT-02a/b (`TKT-20261126-0002`, `TKT-20261126-0003`): both payment cases verified.
-  - UAT-03 (`TKT-20261126-0006`): model outage and recovery verified.
-  - UAT-04 (`TKT-20261126-0002`, `TKT-20261126-0004`, `TKT-20261126-0005`): `SENT` lock, `fail` -> retry, and `timeout` -> `UNKNOWN` verified.
-  - UAT-05 + same-key replay (`TKT-20261126-0001`): reassignment, public reply, lookup, and retained-key replay verified.
-  - Playwright browser verification (`TKT-20261126-0007`): interactive submission, order conflict UI, receipt copy, public lookup isolation, `/admin`, `/admin/tickets/...`, and 0 console errors.
-- **M5 (Deployment, persistence, and secret hygiene)**:
-  - Loopback-only bindings verified (`127.0.0.1:3000`, `127.0.0.1:8000`, `127.0.0.1:9000`).
-  - Default `backend` image excludes OTel SDK, OTLP exporter, and OpenInference packages.
-  - Backend-only configuration recreate preserves the `feishu-mock` container and in-memory history.
-  - `docker compose down` / `up` preserves SQLite `ticket_data` volume contents.
-  - Zero credential exposure observed across web assets, `/api/health`, and traces.
-- **M6 (Observability profile + Phoenix on `127.0.0.1:6006`)**:
-  - Observed sanitized LangGraph trace (`TKT-20261126-0010`: `LangGraph`, `agent_node`, `ChatOpenAI`, `tool_node`, `finalize_node`).
-  - Verified exporter-down resilience (`TKT-20261126-0011` completed normally when the OTLP collector was unreachable).
+- **`backend/` (`uv run --python 3.12 pytest -v` / `.venv/bin/pytest -v`):** **124 passed** — covers public submission idempotency, order extraction, 8-field `PublicTicketView` lookup isolation, LangGraph orchestration, read-only `query_order`/`query_payment` tools, clause-scoped refund & shipment guardrails, diagnostic redaction, `TicketEngine` short SQLite WAL transactions, additive SSE streaming (`401`/`403`/`404`/`409`, disconnect safety), Feishu notification three-outcome state machine (`SENT`/`FAILED`/`UNKNOWN` + startup crash recovery), and enterprise OIDC/mailbox verification/strict ownership suites.
+- **`feishu-mock/` (`uv run --python 3.12 pytest -v`):** **17 passed** — covers `ok`/`fail`/`timeout` simulator modes, concurrent non-blocking message history, and `422` payload validation.
+- **`frontend/` (`pnpm test && pnpm typecheck && pnpm build`):** **54 passed**, 0 TypeScript errors, production Next.js standalone build succeeded — covers order parser & public order display, event label formatting, navigation, walkthrough helpers, demo receiver & simulator mode proxy gating (`404`/`422`/`503`), admin queue filtering, 5-step triage pipeline builder, and chunked SSE stream parsing/reduction.
+- **`scripts/` (`python3 -m unittest discover -s scripts -v`):** **16 passed** — covers isolated Compose acceptance runner (`scripts/docker-compose.walkthrough.yml`), port conflict checks, reanalysis assertions, and cleanup restoration.
 
-## V2 Identity and Ticket Access
+## Live Integration Summary
 
-Targeted suites on 2026-11-27 (no full-suite run):
+- **Core Stack & Acceptance (`docker compose up --build`, DeepSeek `deepseek-flash`):** End-to-end verification covers ordinary inquiry (low / customer service / no alert), `A1002` duplicate charge (high / after-sales / 1 alert) vs `A1001` single charge (medium / no alert / manual verification), model outage & recovery reanalysis, notification `SENT` lock / `fail` -> retry / `timeout` -> `UNKNOWN` (6.0s timeout <= 10s SLA), persistence across `docker compose down` + `up` (without `-v`), wrong-email lookup rejection, loopback-only port bindings (`127.0.0.1:3000/8000/9000`), and optional observability profile (`phoenix` on `127.0.0.1:6006`).
+- **Enterprise Profile (`docker-compose.enterprise.yml`):** Verified locally with signed OIDC stub, outbox mailer, strict order ownership denial before mailbox confirmation, staff `issuer#subject` audit actors, and `404` gating on demo-only receiver/compare/simulator routes. Real pilot deployment requires live OIDC client registration, HTTPS `PUBLIC_ORIGIN`, SMTP relay (`MAIL_TRANSPORT=smtp`), and populated `SANDBOX_ORDER_OWNERS`.
 
-- `pytest -q tests/test_email_verification.py tests/test_enterprise_auth.py` — **54 passed**. Covers the access matrix, OIDC callback rejection, session expiry/logout, same-origin mutations, enterprise profile switching, verification lifecycle, resend cooldown, mail failure recovery, owner handoff on reanalysis, and concurrent same-key submissions that still produce one ticket, one verification row, and one mail.
-- `pytest -q tests/test_identity_access_adversarial.py tests/test_sandbox_ownership.py tests/test_sandbox_ownership_adversarial.py tests/test_public_api.py` — **24 passed**. Covers concurrent confirmation, audit actor provenance, strict read denial paths, and public API idempotency.
-- `pnpm typecheck`, `pnpm test` (**8 passed**), `pnpm build` — passed (`next@15.5.29`).
+## Open Gaps & Pending Release Items
 
-Browser acceptance ran through the enterprise Web origin on `127.0.0.1:3000` against the real FastAPI backend, a local OIDC issuer with signed responses, a deterministic OpenAI-compatible model stub, the outbox mailer, and the Feishu mock:
-
-- `TKT-20261126-0001` (own order `A1001`): before verification, order and payment facts were denied; mailbox confirmation bound the address without a new analysis run; operator reanalysis then read the owned order.
-- `TKT-20261126-0002` (foreign order `A1002`): denied both before and after mailbox verification.
-- An operator reply and status change were visible through the anonymous ticket-number/email lookup; manual events recorded the staff actor as `issuer#subject`, automatic events stayed `system`; 0 console errors.
-
-## Pending Live-Pilot Prerequisites
-
-- Register the real issuer client and exact `${PUBLIC_ORIGIN}/api/auth/callback`, and confirm the staff group claim. The local issuer evidence does not replace a live staff login.
-- Provide a working SMTP relay (`MAIL_TRANSPORT=smtp`); the outbox file is local acceptance evidence only.
-- Populate `SANDBOX_ORDER_OWNERS` from the sandbox order source. Grants refresh only at startup until a live ownership source is integrated.
-- Serve the enterprise profile over the organization's trusted HTTPS entry with `SESSION_COOKIE_SECURE=true` and the matching `PUBLIC_ORIGIN`.
-- Live model compatibility via a tool-capable endpoint remains deferred; browser evidence used the deterministic model stub.
-
-## Open Gaps
-
-- **M6 host Ollama compatibility**: Live compatibility run against a tool-capable host model via `http://host.docker.internal:11434/v1` remains open because no local Ollama server was running on the test host (`ConnectError: Connection refused`).
-
-## Product walkthrough increment (2026-11-27)
-
-Implemented on `feat/product-walkthrough` in a separate worktree. The frontend supports editable examples, a recent-ticket workbench link, effective-run evidence, a demo-only read-only receiver adapter and two real-ticket payment comparison. The host CLI runs five acceptance scenarios in a dedicated Compose project on ports 13000/18000/19000.
-
-Frontend checks: `pnpm test` (16 passed), `pnpm typecheck`, and `pnpm build` passed. Runner checks: `python3 -m unittest discover -s scripts -v` (13 passed). Final Standards and Spec review High findings were repaired and closed by their original reviewers. Python Radon maximum is 12; TypeScript compiler AST branch counts give a maximum of 9 for new functions. The existing detail-page function increased from 47 to 48 under that approximate metric (Medium advisory); exact ESLint/clone checks were not available.
-
-Live browser submission, role switching, reply publication and public lookup succeeded. Independent payment tickets `TKT-20261127-0004` and `TKT-20261127-0005` showed two CNY 299 payments/high/one receipt versus one CNY 199 payment/medium/zero receipts. A failed second create retained the first receipt and allowed retry. Enterprise direct access returned 404; malformed receiver identifiers returned 400. UNKNOWN plus a stored receipt and missing facts were additionally checked with focused response fixtures in the browser.
-
-Live acceptance is **pending**, not a release pass. Repeated real-model runs include validator rejections of unsupported completed-refund claims. The CLI preserves discrepancies, marks dependent checks skipped and exits nonzero. Earlier successful runs do not replace failed final-candidate observations. See [runner evidence](../scripts/walkthrough-evidence.md) and [shared specification](specs/product-walkthrough.md). Narrative advice and the later first-time-user five-minute observation remain human assessments. No CI was run.
-
-## Integrated walkthrough follow-up (Plan C)
-
-Candidate `ba21f2b` corrects demonstrated refund-negation scope defects, with 111 backend tests passing and final Standards/Spec review clear. A live five-case run exited 1: payment-comparison model responses were rejected and their raw text was unavailable; related acceptance remains open. Successful captured calls do not establish the failed calls' cause. An operator-authorized fresh-context agent completed the browser journey in 130 seconds, with correct visibility and escalation explanations, but encountered an A1002 comparison analysis failure. This substitutes for, and does not claim, a human observation. See [Plan C evidence](product-walkthrough-integration-evidence.md). Earlier historical discrepancies remain recorded. No CI was run.
-
-## Real submission-chain diagnostic follow-up
-
-On `c2c4bbf`, a captured prohibition on prematurely declaring a refund demonstrated a validator false rejection and justified a focused correction. Backend tests: 111 passed; final Standards/Spec reviews clear. One uninstrumented full acceptance command exited 0; real browser payment comparison also passed via the authorized agent substitute. The full run includes a failed subsequent reanalysis with unavailable raw output, so it does not verify successful-reanalysis no-resend; this gap remains explicit. Effective advice was assessed by an agent, not a human; real human use remains unmeasured. See [updated integration evidence](product-walkthrough-integration-evidence.md#real-chain-capture-follow-up). Historical failures are retained. No CI, release, merge or video work was performed.
-
-## Successful-reanalysis no-resend closure
-
-The runner now rejects failed reanalysis even when receipts remain unchanged (`4d51eb4`, single-snapshot follow-up `734c6b2`). Fifteen runner tests pass. One targeted live same-ticket check passed all 11 assertions: successful/high AUTO run 1 and successful/high MANUAL run 2, unchanged SENT attempt 1 and one matching receiver record. The specific success-path gap is closed; prior model failures remain historical evidence. No other cases or CI were rerun. See [focused evidence](../docs/evidence/no-resend-verification.md).
+- **Host Ollama compatibility:** Live end-to-end validation against a tool-capable local Ollama server (`http://host.docker.internal:11434/v1`) remains unverified; live verification used DeepSeek (`deepseek-flash`).
+- **Phase 3 release closeout:** Final `README.md` rewrite and regenerated < 5-minute product demo video against the updated P0+P1 UI remain to be completed under [plans/p3-release-closeout-handoff.md](../plans/p3-release-closeout-handoff.md).

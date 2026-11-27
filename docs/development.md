@@ -21,6 +21,10 @@
   ```bash
   docker compose --profile observability down
   ```
+- Perform a clean reset removing the `ticket_data` SQLite volume (re-seeds departments and `A1001`/`A1002` fixtures with 0 tickets):
+  ```bash
+  docker compose down -v && docker compose up --build
+  ```
 - Start the enterprise pilot with its separate `enterprise_ticket_data` volume:
   ```bash
   docker compose -f docker-compose.yml -f docker-compose.enterprise.yml up --build
@@ -58,8 +62,11 @@ the commands and results.
   ```
 - `frontend/` (Node / `pnpm`):
   ```bash
-  node --test src/lib/orderParser.test.ts
-  pnpm typecheck && pnpm build
+  pnpm test && pnpm typecheck && pnpm build
+  ```
+- `scripts/` (walkthrough acceptance runner unit tests):
+  ```bash
+  python3 -m unittest discover -s scripts -v
   ```
 
 ## Container & Local Observability Pitfalls
