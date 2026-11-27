@@ -1,10 +1,14 @@
 """FastAPI application factory, lifespan startup recovery, and HTTP routes."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+import json
+import threading
+from typing import Any
 
 from fastapi import APIRouter, Body, Depends, FastAPI, Query, Request, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.auth import (
@@ -17,7 +21,7 @@ from app.auth import (
 from app.auth_sessions import SessionStore
 from app.channels.feishu import FeishuWebhookAdapter
 from app.channels.mail import build_mailer
-from app.config import Settings, redact_secrets
+from app.config import Settings, redact_json_value, redact_secrets
 from app.constants import ACTOR_ADMIN, VERIFICATION_STATUS_SENT
 from app.engine import TicketEngine
 from app.errors import DomainError
@@ -37,7 +41,7 @@ from app.schemas import (
     VerificationResendRequest,
     VerificationResendResponse,
 )
-from app.seams import AnalyzerSeam, MailerSeam, NotifierSeam
+from app.seams import AnalysisProgressEvent, AnalyzerSeam, MailerSeam, NotifierSeam
 from app.telemetry import configure_telemetry
 
 
@@ -102,6 +106,14 @@ def _get_engine(request: Request) -> TicketEngine:
 def _audit_actor(identity: Identity | None) -> str:
     """Return the authenticated staff actor, or the demo administrator."""
     return identity.actor if identity is not None else ACTOR_ADMIN
+
+
+def _format_sse_frame(
+    event_name: str, data: dict[str, Any], secrets: tuple[str, ...]
+) -> str:
+    safe_data = redact_json_value(data, secrets)
+    payload = json.dumps(safe_data, ensure_ascii=False)
+    return f"event: {event_name}\ndata: {payload}\n\n"
 
 
 def _wire_enterprise_auth(app: FastAPI, settings: Settings) -> None:
@@ -259,6 +271,89 @@ def _build_admin_router() -> APIRouter:
     ) -> AdminTicketDetail:
         return _get_engine(request).reanalyze_ticket(
             ticket_no, actor=_audit_actor(identity)
+        )
+
+    @router.post(
+        "/tickets/{ticket_no}/reanalyze/stream",
+        dependencies=[Depends(require_same_origin)],
+    )
+    async def reanalyze_admin_ticket_stream(
+        ticket_no: str,
+        request: Request,
+        identity: Identity | None = Depends(require_operator),
+    ) -> StreamingResponse:
+        engine = _get_engine(request)
+        reserved = engine.reserve_reanalysis(ticket_no, actor=_audit_actor(identity))
+        active_settings: Settings = request.app.state.settings
+        secrets = active_settings.known_secrets()
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[AnalysisProgressEvent | None] = asyncio.Queue()
+        client_disconnected = threading.Event()
+
+        def on_progress(event: AnalysisProgressEvent) -> None:
+            if client_disconnected.is_set():
+                return
+            try:
+                loop.call_soon_threadsafe(queue.put_nowait, event)
+            except RuntimeError:
+                # EXIT: event loop closed after client disconnect; worker finishes DB commit alone.
+                return
+
+        def run_worker() -> None:
+            try:
+                engine.execute_reserved_reanalysis(reserved, on_progress=on_progress)
+            except Exception as exc:
+                # EXIT: emit redacted failure frame if worker escapes engine error handling.
+                safe_error = redact_secrets(f"{type(exc).__name__}: {exc}", secrets)
+                detail_payload: dict[str, Any] | None = None
+                try:
+                    detail_payload = engine.get_admin_ticket(
+                        reserved.ticket_no
+                    ).model_dump()
+                except Exception:
+                    # EXIT: still emit failed SSE frame with detail=None if snapshot read fails.
+                    detail_payload = None
+                on_progress(
+                    AnalysisProgressEvent(
+                        event="failed",
+                        data={"error_message": safe_error, "detail": detail_payload},
+                    )
+                )
+            finally:
+                if not client_disconnected.is_set():
+                    try:
+                        loop.call_soon_threadsafe(queue.put_nowait, None)
+                    except RuntimeError:
+                        # EXIT: event loop closed after client disconnect.
+                        return
+
+        worker = threading.Thread(
+            target=run_worker,
+            name=f"reanalyze-sse-{reserved.ticket_no}-{reserved.run_id}",
+            daemon=True,
+        )
+        worker.start()
+
+        async def event_stream() -> AsyncIterator[str]:
+            try:
+                while True:
+                    if await request.is_disconnected():
+                        client_disconnected.set()
+                        break
+                    item = await queue.get()
+                    if item is None:
+                        break
+                    yield _format_sse_frame(item.event, item.data, secrets)
+            finally:
+                client_disconnected.set()
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "X-Accel-Buffering": "no",
+            },
         )
 
     @router.post(

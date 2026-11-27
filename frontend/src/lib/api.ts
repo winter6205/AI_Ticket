@@ -1,3 +1,8 @@
+import {
+  parseSseEvent,
+  SseParser,
+  type ReanalysisSseEvent,
+} from "./sseStream";
 import type {
   AdminTicketDetail,
   AdminTicketFilters,
@@ -229,6 +234,101 @@ export async function reanalyzeAdminTicket(
     },
   );
   return data;
+}
+
+export interface StreamReanalyzeHandlers {
+  onEvent: (event: ReanalysisSseEvent) => void;
+  signal?: AbortSignal;
+}
+
+/**
+ * Stream live reanalysis SSE events for an admin ticket while preserving HTTP error status codes.
+ */
+export async function streamReanalyzeTicket(
+  ticketNo: string,
+  handlers: StreamReanalyzeHandlers,
+): Promise<{ sawTerminalEvent: boolean }> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `/api/admin/tickets/${encodeURIComponent(ticketNo)}/reanalyze/stream`,
+      {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          Accept: "text/event-stream",
+        },
+        cache: "no-store",
+        signal: handlers.signal,
+      },
+    );
+  } catch (err) {
+    if (
+      handlers.signal?.aborted ||
+      (err instanceof Error && err.name === "AbortError")
+    ) {
+      throw err;
+    }
+    // EXIT: Network failure before receiving SSE response headers maps to ApiError(0).
+    throw new ApiError(0, "实时分析连接失败，请检查服务连接后重试。");
+  }
+
+  if (!response.ok) {
+    const body = await parseJsonSafe(response);
+    const fallback = `请求失败（HTTP ${response.status}）`;
+    throw new ApiError(response.status, extractErrorDetail(body, fallback));
+  }
+
+  if (!response.body) {
+    // EXIT: HTTP 200 SSE response missing a readable body stream.
+    throw new ApiError(502, "实时分析流响应体不可读。");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const parser = new SseParser();
+  let sawTerminalEvent = false;
+
+  const dispatchFrames = (frames: ReturnType<SseParser["feed"]>) => {
+    for (const frame of frames) {
+      const parsed = parseSseEvent(frame);
+      if (!parsed) {
+        continue;
+      }
+      if (parsed.event === "completed" || parsed.event === "failed") {
+        sawTerminalEvent = true;
+      }
+      handlers.onEvent(parsed);
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      dispatchFrames(parser.feed(decoder.decode(value, { stream: true })));
+    }
+    const tail = decoder.decode();
+    if (tail) {
+      dispatchFrames(parser.feed(tail));
+    }
+    dispatchFrames(parser.flush());
+  } catch (err) {
+    if (
+      handlers.signal?.aborted ||
+      (err instanceof Error && err.name === "AbortError")
+    ) {
+      throw err;
+    }
+    // EXIT: Mid-stream transport read failure maps to ApiError(0) for caller reconciliation.
+    throw new ApiError(0, "实时分析流连接中断，请刷新确认最新工单状态。");
+  } finally {
+    reader.releaseLock();
+  }
+
+  return { sawTerminalEvent };
 }
 
 export async function retryTicketNotification(

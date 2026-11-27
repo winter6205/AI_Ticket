@@ -25,6 +25,14 @@ class AnalysisUsage:
     total_tokens: int | None = None
 
 
+@dataclass(frozen=True)
+class AnalysisProgressEvent:
+    """Structured progress event emitted during analysis and triage."""
+
+    event: str
+    data: dict[str, Any] = field(default_factory=dict)
+
+
 @dataclass
 class AnalysisRequest:
     """Normalized ticket payload passed to an AnalyzerSeam implementation."""
@@ -40,6 +48,7 @@ class AnalysisRequest:
     order_candidates: list[str]
     deadline_seconds: float
     on_tool_call: Callable[[ToolCallRecord], None] | None = None
+    on_progress: Callable[[AnalysisProgressEvent], None] | None = None
     enforce_order_ownership: bool = False
     verified_owner_email: str | None = None
 

@@ -18,7 +18,13 @@ from app.ai.prompt import build_system_prompt, build_user_message
 from app.ai.tools import RunToolExecutor, ToolExecutionContext
 from app.ai.validator import ValidatedAnalysis, validate_and_reconcile
 from app.config import Settings, redact_secrets
-from app.seams import AnalysisOutcome, AnalysisRequest, AnalysisUsage, ToolCallRecord
+from app.seams import (
+    AnalysisOutcome,
+    AnalysisProgressEvent,
+    AnalysisRequest,
+    AnalysisUsage,
+    ToolCallRecord,
+)
 
 _GRAPH_RECURSION_LIMIT = 8
 
@@ -148,6 +154,19 @@ class LangGraphAnalyzerAdapter:
                     return
                 request.on_tool_call(record)
 
+        def _emit_progress(event: str, data: dict[str, Any]) -> None:
+            if request.on_progress is None:
+                return
+            with state_lock:
+                if cancelled.is_set() or time.monotonic() >= deadline:
+                    return
+                callback = request.on_progress
+            try:
+                callback(AnalysisProgressEvent(event=event, data=data))
+            except Exception:
+                # EXIT: progress callback failures must never abort analysis execution.
+                return
+
         context = ToolExecutionContext(
             ticket_id=request.ticket_id,
             ticket_no=request.ticket_no,
@@ -173,6 +192,7 @@ class LangGraphAnalyzerAdapter:
                 cancelled=cancelled,
                 state_lock=state_lock,
                 usage_state=usage_state,
+                emit_progress=_emit_progress,
             )
             initial_state: _GraphState = {
                 "messages": [
@@ -251,6 +271,7 @@ class LangGraphAnalyzerAdapter:
         cancelled: threading.Event,
         state_lock: threading.Lock,
         usage_state: dict[str, int | None],
+        emit_progress: Callable[[str, dict[str, Any]], None],
     ) -> Any:
         @tool
         def query_order(order_id: str) -> dict[str, Any]:
@@ -263,9 +284,19 @@ class LangGraphAnalyzerAdapter:
             return executor.query_payment(order_id)
 
         bound_tools = [query_order, query_payment]
+        llm_iteration = 0
 
         def agent_node(state: _GraphState) -> dict[str, Any]:
+            nonlocal llm_iteration
             remaining = _remaining_seconds(deadline, cancelled)
+            llm_iteration += 1
+            emit_progress(
+                "llm_started",
+                {
+                    "iteration": llm_iteration,
+                    "model_name": self._settings.model_name,
+                },
+            )
             model = self._llm_factory(remaining)
             bound_model = model.bind_tools(bound_tools)
             response = bound_model.invoke(state["messages"])
@@ -302,7 +333,32 @@ class LangGraphAnalyzerAdapter:
             _remaining_seconds(deadline, cancelled)
             last_message = state["messages"][-1]
             raw_text = _extract_message_text(last_message)
-            validated = validate_and_reconcile(raw_text, request, executor.records)
+            try:
+                validated = validate_and_reconcile(raw_text, request, executor.records)
+            except Exception as exc:
+                safe_issue = redact_secrets(str(exc), self._settings.known_secrets())
+                emit_progress(
+                    "validation_completed",
+                    {
+                        "valid": False,
+                        "issues": [safe_issue],
+                        "summary": f"校验未通过：{safe_issue}",
+                    },
+                )
+                raise
+            safe_summary = redact_secrets(
+                validated.summary, self._settings.known_secrets()
+            )
+            emit_progress(
+                "validation_completed",
+                {
+                    "valid": True,
+                    "issues": [],
+                    "category": validated.category,
+                    "priority": validated.priority,
+                    "summary": safe_summary,
+                },
+            )
             return {"final_text": raw_text, "validated": validated}
 
         def route_after_agent(state: _GraphState) -> str:

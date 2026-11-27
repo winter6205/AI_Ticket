@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
@@ -29,13 +29,20 @@ import { TicketAuditTimeline } from "@/components/TicketAuditTimeline";
 import { UnknownRetryModal } from "@/components/UnknownRetryModal";
 import { adminErrorMessage, isUnauthorized } from "@/lib/adminErrors";
 import {
+  ApiError,
   fetchAdminTicketDetail,
   fetchDepartments,
   patchAdminTicket,
-  reanalyzeAdminTicket,
   retryTicketNotification,
+  streamReanalyzeTicket,
 } from "@/lib/api";
 import { formatDateTime, formatOrderSource } from "@/lib/format";
+import {
+  createInitialLiveTriageState,
+  reduceLiveTriageEvent,
+  type LiveTriageState,
+} from "@/lib/liveTriagePipeline";
+import type { ReanalysisSseEvent } from "@/lib/sseStream";
 import type {
   AdminTicketDetail,
   Department,
@@ -70,6 +77,8 @@ export default function AdminTicketDetailPage() {
   const [isSavingRouting, setIsSavingRouting] = useState(false);
   const [isSavingReply, setIsSavingReply] = useState(false);
   const [isReanalyzing, setIsReanalyzing] = useState(false);
+  const [liveState, setLiveState] = useState<LiveTriageState | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
   const [isRetryingNotify, setIsRetryingNotify] = useState(false);
   const [unknownModalOpen, setUnknownModalOpen] = useState(false);
   const [isRedirectingToLogin, setIsRedirectingToLogin] = useState(false);
@@ -121,6 +130,13 @@ export default function AdminTicketDetailPage() {
   useEffect(() => {
     loadDetail();
   }, [loadDetail]);
+
+  useEffect(() => {
+    return () => {
+      streamAbortRef.current?.abort();
+      streamAbortRef.current = null;
+    };
+  }, [ticketNo]);
 
   async function handleSaveStatus() {
     if (!detail || isSavingStatus || isSavingReply) return;
@@ -235,36 +251,142 @@ export default function AdminTicketDetailPage() {
     }
   }
 
+  const refreshDemoInbox = useCallback(() => {
+    if (mode === "demo") {
+      setReceiverRefreshToken((prev) => prev + 1);
+    }
+  }, [mode]);
+
+  function applyTerminalStreamEvent(
+    event: Extract<ReanalysisSseEvent, { event: "completed" | "failed" }>,
+  ) {
+    syncFormState(event.data.detail);
+    setLiveState(null);
+    setIsReanalyzing(false);
+    refreshDemoInbox();
+    if (event.event === "completed") {
+      setActionBanner({
+        type: "success",
+        text: "已完成新一轮 AI 分析与快照更新。",
+      });
+      return;
+    }
+    const hasRetained = Boolean(event.data.detail.ai_summary);
+    const reason =
+      event.data.error_message ||
+      event.data.detail.analysis_error ||
+      "模型或工具调用异常";
+    setActionBanner({
+      type: "error",
+      text: hasRetained
+        ? `重新分析未能完成：${reason}（已保留原有生效快照）。`
+        : `重新分析未能完成：${reason}。`,
+    });
+  }
+
+  async function reconcileTicketAfterInterruption(
+    ticketKey: string,
+  ): Promise<boolean> {
+    try {
+      const refreshed = await fetchAdminTicketDetail(ticketKey);
+      syncFormState(refreshed);
+      refreshDemoInbox();
+      return false;
+    } catch (refreshErr) {
+      // EXIT: Secondary refresh failure after interruption; caller surfaces primary notice unless 401.
+      if (isUnauthorized(refreshErr)) {
+        redirectToLogin();
+        return true;
+      }
+      return false;
+    }
+  }
+
+  async function handleReanalyzeStreamError(
+    err: unknown,
+    controller: AbortController,
+    ticketKey: string,
+  ) {
+    if (
+      controller.signal.aborted ||
+      (err instanceof Error && err.name === "AbortError")
+    ) {
+      // EXIT: Stream aborted cleanly on unmount or superseded request.
+      return;
+    }
+    setLiveState(null);
+    if (isUnauthorized(err)) {
+      redirectToLogin();
+      return;
+    }
+    const skipRefresh =
+      err instanceof ApiError && (err.status === 403 || err.status === 404);
+    if (!skipRefresh && (await reconcileTicketAfterInterruption(ticketKey))) {
+      return;
+    }
+    const fallbackMsg =
+      err instanceof ApiError && err.status === 409
+        ? "当前已有正在进行的分析任务（409），请稍候再试。"
+        : "重新分析请求失败。";
+    setActionBanner({
+      type: "error",
+      text: adminErrorMessage(err, fallbackMsg),
+    });
+  }
+
   async function handleReanalyze() {
-    if (!detail || isReanalyzing) return;
+    if (!detail || isReanalyzing || detail.analysis_status === "PENDING") return;
+
+    streamAbortRef.current?.abort();
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
+
     setIsReanalyzing(true);
     setActionBanner(null);
+    setLiveState(createInitialLiveTriageState(detail));
+
+    let terminalHandled = false;
     try {
-      const updated = await reanalyzeAdminTicket(detail.ticket_no);
-      syncFormState(updated);
-      setReceiverRefreshToken((prev) => prev + 1);
-      if (updated.analysis_status === "FAILED") {
-        setActionBanner({
-          type: "error",
-          text: `重新分析未能完成：${updated.analysis_error ?? "模型或工具调用异常"}（已保留原有生效快照）。`,
-        });
-      } else {
-        setActionBanner({
-          type: "success",
-          text: "已完成新一轮 AI 分析与快照更新。",
-        });
+      const result = await streamReanalyzeTicket(detail.ticket_no, {
+        signal: controller.signal,
+        onEvent: (event) => {
+          if (controller.signal.aborted) return;
+          setLiveState((prev) =>
+            prev ? reduceLiveTriageEvent(prev, event) : prev,
+          );
+          if (event.event === "completed" || event.event === "failed") {
+            terminalHandled = true;
+            applyTerminalStreamEvent(event);
+          }
+        },
+      });
+
+      if (
+        !controller.signal.aborted &&
+        !terminalHandled &&
+        !result.sawTerminalEvent
+      ) {
+        // EXIT: Stream closed without terminal completed/failed frame; reconcile persisted state.
+        setLiveState(null);
+        const redirected = await reconcileTicketAfterInterruption(
+          detail.ticket_no,
+        );
+        if (!redirected) {
+          setActionBanner({
+            type: "error",
+            text: "实时分析流连接意外中断，已刷新当前工单状态，请确认分析结果。",
+          });
+        }
       }
     } catch (err) {
-      if (isUnauthorized(err)) {
-        redirectToLogin();
-        return;
-      }
-      setActionBanner({
-        type: "error",
-        text: adminErrorMessage(err, "重新分析请求失败。"),
-      });
+      await handleReanalyzeStreamError(err, controller, detail.ticket_no);
     } finally {
-      setIsReanalyzing(false);
+      if (streamAbortRef.current === controller) {
+        streamAbortRef.current = null;
+      }
+      if (!controller.signal.aborted) {
+        setIsReanalyzing(false);
+      }
     }
   }
 
@@ -587,6 +709,7 @@ export default function AdminTicketDetailPage() {
             variant="full"
             isRunning={isAnalysisRunning}
             receiverCount={mode === "demo" ? receiverCount : null}
+            liveState={liveState}
           />
 
           <section

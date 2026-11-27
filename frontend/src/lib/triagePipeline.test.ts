@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  buildLiveTriagePipeline,
+  createInitialLiveTriageState,
+  reduceLiveTriageEvent,
+} from "./liveTriagePipeline.ts";
+import {
   buildTriagePipeline,
   type PipelineStage,
   type PipelineStageKey,
@@ -757,5 +762,466 @@ describe("buildTriagePipeline", () => {
     assert.equal(model.orderFacts?.totalSuccessAmountFormatted, null);
     const routingStage = stageByKey(model.stages, "routing_decision");
     assert.ok(routingStage.facts.some((fact) => fact.includes("人工改派")));
+  });
+});
+
+describe("live triage pipeline reducer", () => {
+  it("progresses stage by stage for a normal high-priority SENT stream and reconciles completed detail", () => {
+    const initialDetail = makeDetail({
+      ai_priority: "中",
+      notification_status: "NONE",
+      analysis_runs: [makeRun({ id: 1, run_no: 1, priority: "中" })],
+      ticket_events: [
+        {
+          id: 1,
+          event_type: "ANALYSIS_SUCCEEDED",
+          actor: "system",
+          payload: { run_id: 1 },
+          created_at: "2026-11-27T01:00:02Z",
+        },
+      ],
+    });
+
+    let state = createInitialLiveTriageState(initialDetail);
+    let model = buildLiveTriagePipeline(state);
+    assert.equal(model.overallStatus, "running");
+    assert.equal(stageByKey(model.stages, "order_resolution").status, "running");
+    assert.equal(stageByKey(model.stages, "tool_verification").status, "skipped");
+
+    state = reduceLiveTriageEvent(state, {
+      event: "order_resolved",
+      data: {
+        ticket_no: initialDetail.ticket_no,
+        run_id: 2,
+        run_no: 2,
+        submitted_order_id: "A1002",
+        effective_order_id: "A1002",
+        order_source: "FIELD",
+        order_candidates: ["A1002"],
+        status: "resolved",
+      },
+    });
+    model = buildLiveTriagePipeline(state);
+    assert.equal(stageByKey(model.stages, "order_resolution").status, "completed");
+    assert.equal(stageByKey(model.stages, "tool_verification").status, "running");
+
+    state = reduceLiveTriageEvent(state, {
+      event: "llm_started",
+      data: { iteration: 1, model_name: "gpt-4o-mini" },
+    });
+    model = buildLiveTriagePipeline(state);
+    const afterLlmTools = stageByKey(model.stages, "tool_verification");
+    assert.equal(afterLlmTools.status, "running");
+    assert.ok(afterLlmTools.facts.some((f) => f.includes("gpt-4o-mini")));
+
+    state = reduceLiveTriageEvent(state, {
+      event: "tool_called",
+      data: {
+        seq_no: 1,
+        tool_name: "query_order",
+        arguments: { order_id: "A1002" },
+        status: "ok",
+        latency_ms: 9,
+        summary: "订单 A1002 状态：PAID",
+        result: { exists: true, order_id: "A1002", status: "PAID" },
+      },
+    });
+    state = reduceLiveTriageEvent(state, {
+      event: "tool_called",
+      data: {
+        seq_no: 2,
+        tool_name: "query_payment",
+        arguments: { order_id: "A1002" },
+        status: "ok",
+        latency_ms: 15,
+        summary: "订单 A1002 成功支付 2 笔，合计 598.00 CNY",
+        result: {
+          exists: true,
+          order_id: "A1002",
+          successful_payment_count: 2,
+          total_success_amount_cents: 59800,
+          currency: "CNY",
+          records: [],
+        },
+      },
+    });
+    model = buildLiveTriagePipeline(state);
+    const liveToolStage = stageByKey(model.stages, "tool_verification");
+    assert.equal(liveToolStage.status, "running");
+    assert.equal(liveToolStage.latencyMs, 24);
+    assert.equal(liveToolStage.liveToolCalls?.length, 2);
+
+    state = reduceLiveTriageEvent(state, {
+      event: "validation_completed",
+      data: {
+        valid: true,
+        issues: [],
+        category: "支付与退款",
+        priority: "高",
+        summary: "已核实订单 A1002 存在重复扣款。",
+      },
+    });
+    model = buildLiveTriagePipeline(state);
+    assert.equal(stageByKey(model.stages, "tool_verification").status, "completed");
+    assert.equal(stageByKey(model.stages, "fact_validation").status, "completed");
+    assert.equal(stageByKey(model.stages, "routing_decision").status, "running");
+
+    state = reduceLiveTriageEvent(state, {
+      event: "routing_applied",
+      data: {
+        priority: "高",
+        category: "支付与退款",
+        department_id: "after_sales",
+        assigned_department: "售后服务部",
+        assigned_owner: "王静",
+        assignee_overridden: false,
+      },
+    });
+    model = buildLiveTriagePipeline(state);
+    assert.equal(stageByKey(model.stages, "routing_decision").status, "completed");
+    assert.equal(stageByKey(model.stages, "alert_dispatch").status, "running");
+
+    state = reduceLiveTriageEvent(state, {
+      event: "notification_evaluated",
+      data: {
+        notification_status: "SENT",
+        attempt_id: 11,
+        attempted: true,
+        reason: "high_priority_alert",
+        http_status: 200,
+        error_message: null,
+        latency_ms: 42,
+      },
+    });
+    model = buildLiveTriagePipeline(state);
+    const liveAlert = stageByKey(model.stages, "alert_dispatch");
+    assert.equal(liveAlert.status, "completed");
+    assert.equal(liveAlert.latencyMs, 42);
+
+    const finalDetail = makeDetail({
+      latest_run_id: 2,
+      ai_priority: "高",
+      notification_status: "SENT",
+      current_notification_attempt_id: 11,
+      analysis_runs: [
+        makeRun({ id: 1, run_no: 1 }),
+        makeRun({
+          id: 2,
+          run_no: 2,
+          trigger_type: "REANALYZE",
+          tool_calls: [
+            makeToolCall({
+              id: 1,
+              seq_no: 1,
+              tool_name: "query_order",
+              arguments: { order_id: "A1002" },
+              result: { exists: true, order_id: "A1002", status: "PAID" },
+              latency_ms: 9,
+            }),
+          ],
+        }),
+      ],
+      notification_attempts: [
+        {
+          id: 11,
+          event_type: "HIGH_PRIORITY_ALERT",
+          trigger_type: "AUTO",
+          destination_id: "feishu-after-sales",
+          payload_text: "【紧急工单告警】",
+          status: "SENT",
+          http_status: 200,
+          error_message: null,
+          latency_ms: 42,
+          created_at: "2026-11-27T01:05:00Z",
+        },
+      ],
+      ticket_events: [
+        ...initialDetail.ticket_events,
+        {
+          id: 2,
+          event_type: "ANALYSIS_SUCCEEDED",
+          actor: "operator",
+          payload: { run_id: 2 },
+          created_at: "2026-11-27T01:05:00Z",
+        },
+      ],
+    });
+    state = reduceLiveTriageEvent(state, {
+      event: "completed",
+      data: { detail: finalDetail },
+    });
+    model = buildLiveTriagePipeline(state, { receiverCount: 1 });
+    assert.equal(state.isRunning, false);
+    assert.equal(model.overallStatus, "completed");
+    assert.equal(model.effectiveRun?.id, 2);
+  });
+
+  it("marks tool_verification warning when tool_called returns denied while keeping live running indicator", () => {
+    const initialDetail = makeDetail({
+      notification_status: "NONE",
+      analysis_runs: [],
+      ticket_events: [],
+    });
+
+    let state = createInitialLiveTriageState(initialDetail);
+    state = reduceLiveTriageEvent(state, {
+      event: "order_resolved",
+      data: {
+        ticket_no: initialDetail.ticket_no,
+        run_id: 3,
+        run_no: 2,
+        submitted_order_id: "A1002",
+        effective_order_id: "A1002",
+        order_source: "FIELD",
+        order_candidates: ["A1002"],
+        status: "resolved",
+      },
+    });
+    state = reduceLiveTriageEvent(state, {
+      event: "tool_called",
+      data: {
+        seq_no: 1,
+        tool_name: "query_order",
+        arguments: { order_id: "A1002" },
+        status: "denied",
+        latency_ms: 4,
+        summary: "Order access denied",
+        result: { denied: true, reason: "Order access denied" },
+      },
+    });
+
+    let model = buildLiveTriagePipeline(state);
+    assert.equal(model.overallStatus, "running");
+    const toolStage = stageByKey(model.stages, "tool_verification");
+    assert.equal(toolStage.status, "warning");
+    assert.equal(toolStage.liveToolCalls?.[0].status, "denied");
+
+    state = reduceLiveTriageEvent(state, {
+      event: "validation_completed",
+      data: {
+        valid: true,
+        issues: [],
+        category: "支付与退款",
+        priority: "中",
+        summary: "工具受限，保守定级。",
+      },
+    });
+    model = buildLiveTriagePipeline(state);
+    assert.equal(stageByKey(model.stages, "fact_validation").status, "warning");
+  });
+
+  it("handles missing-order (not_found) and ambiguous-order streams cleanly", () => {
+    const missingDetail = makeDetail({
+      submitted_order_id: "A9999",
+      effective_order_id: "A9999",
+      order_candidates: ["A9999"],
+      notification_status: "NONE",
+    });
+
+    let missingState = createInitialLiveTriageState(missingDetail);
+    missingState = reduceLiveTriageEvent(missingState, {
+      event: "order_resolved",
+      data: {
+        ticket_no: missingDetail.ticket_no,
+        run_id: 2,
+        run_no: 2,
+        submitted_order_id: "A9999",
+        effective_order_id: "A9999",
+        order_source: "FIELD",
+        order_candidates: ["A9999"],
+        status: "resolved",
+      },
+    });
+    missingState = reduceLiveTriageEvent(missingState, {
+      event: "tool_called",
+      data: {
+        seq_no: 1,
+        tool_name: "query_order",
+        arguments: { order_id: "A9999" },
+        status: "not_found",
+        latency_ms: 6,
+        summary: "订单 A9999 不存在",
+        result: { exists: false, order_id: "A9999" },
+      },
+    });
+    missingState = reduceLiveTriageEvent(missingState, {
+      event: "validation_completed",
+      data: {
+        valid: true,
+        issues: [],
+        category: "订单咨询",
+        priority: "中",
+        summary: "查无此单。",
+      },
+    });
+    const missingModel = buildLiveTriagePipeline(missingState);
+    assert.equal(stageByKey(missingModel.stages, "tool_verification").status, "warning");
+    assert.equal(stageByKey(missingModel.stages, "fact_validation").status, "warning");
+
+    const ambiguousDetail = makeDetail({
+      submitted_order_id: "A1001",
+      effective_order_id: null,
+      order_source: "AMBIGUOUS",
+      order_candidates: ["A1001", "A1002"],
+      notification_status: "NONE",
+    });
+    let ambigState = createInitialLiveTriageState(ambiguousDetail);
+    ambigState = reduceLiveTriageEvent(ambigState, {
+      event: "order_resolved",
+      data: {
+        ticket_no: ambiguousDetail.ticket_no,
+        run_id: 2,
+        run_no: 2,
+        submitted_order_id: "A1001",
+        effective_order_id: null,
+        order_source: "AMBIGUOUS",
+        order_candidates: ["A1001", "A1002"],
+        status: "ambiguous",
+      },
+    });
+    ambigState = reduceLiveTriageEvent(ambigState, {
+      event: "validation_completed",
+      data: {
+        valid: true,
+        issues: [],
+        category: "支付与退款",
+        priority: "中",
+        summary: "多单号待客户澄清。",
+      },
+    });
+    const ambigModel = buildLiveTriagePipeline(ambigState);
+    assert.equal(stageByKey(ambigModel.stages, "order_resolution").status, "warning");
+    assert.equal(stageByKey(ambigModel.stages, "tool_verification").status, "skipped");
+    assert.equal(stageByKey(ambigModel.stages, "fact_validation").status, "warning");
+  });
+
+  it("handles validation failure and mid-run failure while preserving prior effective snapshot", () => {
+    const priorRun = makeRun({
+      id: 1,
+      run_no: 1,
+      tool_calls: [
+        makeToolCall({
+          id: 1,
+          seq_no: 1,
+          tool_name: "query_order",
+          arguments: { order_id: "A1002" },
+          result: { exists: true, order_id: "A1002", status: "PAID" },
+        }),
+      ],
+    });
+    const baseDetail = makeDetail({
+      analysis_runs: [priorRun],
+      ticket_events: [
+        {
+          id: 1,
+          event_type: "ANALYSIS_SUCCEEDED",
+          actor: "system",
+          payload: { run_id: 1 },
+          created_at: "2026-11-27T01:00:02Z",
+        },
+      ],
+    });
+
+    let state = createInitialLiveTriageState(baseDetail);
+    state = reduceLiveTriageEvent(state, {
+      event: "order_resolved",
+      data: {
+        ticket_no: baseDetail.ticket_no,
+        run_id: 2,
+        run_no: 2,
+        submitted_order_id: "A1002",
+        effective_order_id: "A1002",
+        order_source: "FIELD",
+        order_candidates: ["A1002"],
+        status: "resolved",
+      },
+    });
+    state = reduceLiveTriageEvent(state, {
+      event: "validation_completed",
+      data: {
+        valid: false,
+        issues: ["Hallucinated refund status"],
+        summary: "校验未通过：Hallucinated refund status",
+      },
+    });
+
+    let model = buildLiveTriagePipeline(state);
+    assert.equal(stageByKey(model.stages, "fact_validation").status, "failed");
+    assert.equal(stageByKey(model.stages, "routing_decision").status, "failed");
+
+    const failedRun = makeRun({
+      id: 2,
+      run_no: 2,
+      trigger_type: "REANALYZE",
+      status: "FAILED",
+      error_message: "Hallucinated refund status",
+      tool_calls: [],
+    });
+    const reconciledFailureDetail = makeDetail({
+      latest_run_id: 2,
+      analysis_status: "FAILED",
+      analysis_error: "Hallucinated refund status",
+      analysis_runs: [priorRun, failedRun],
+      ticket_events: [
+        ...baseDetail.ticket_events,
+        {
+          id: 2,
+          event_type: "ANALYSIS_FAILED",
+          actor: "operator",
+          payload: { run_id: 2 },
+          created_at: "2026-11-27T01:05:00Z",
+        },
+      ],
+    });
+    state = reduceLiveTriageEvent(state, {
+      event: "failed",
+      data: {
+        error_message: "Hallucinated refund status",
+        detail: reconciledFailureDetail,
+      },
+    });
+    model = buildLiveTriagePipeline(state);
+    assert.equal(state.isRunning, false);
+    assert.equal(model.isRetainedFallback, true);
+    assert.equal(model.effectiveRun?.id, 1);
+    assert.equal(model.latestRun?.id, 2);
+
+    // Mid-run failure with no prior effective snapshot invents zero facts.
+    const emptyBase = makeDetail({
+      ai_category: null,
+      ai_priority: null,
+      ai_summary: null,
+      ai_suggestion: null,
+      analysis_status: "FAILED",
+      department_id: null,
+      department_name: null,
+      assignee_name: null,
+      notification_status: "NONE",
+      analysis_runs: [],
+      ticket_events: [],
+    });
+    let midFailState = createInitialLiveTriageState(emptyBase);
+    midFailState = reduceLiveTriageEvent(midFailState, {
+      event: "llm_started",
+      data: { iteration: 1, model_name: "gpt-4o-mini" },
+    });
+    midFailState = reduceLiveTriageEvent(midFailState, {
+      event: "failed",
+      data: {
+        error_message: "Model timeout",
+        detail: makeDetail({
+          ...emptyBase,
+          latest_run_id: 1,
+          analysis_error: "Model timeout",
+          analysis_runs: [
+            makeRun({ id: 1, run_no: 1, status: "FAILED", error_message: "Model timeout" }),
+          ],
+        }),
+      },
+    });
+    const midFailModel = buildLiveTriagePipeline(midFailState);
+    assert.equal(midFailModel.isRetainedFallback, false);
+    assert.equal(midFailModel.effectiveRun, null);
+    assert.equal(midFailModel.overallStatus, "failed");
   });
 });

@@ -9,7 +9,12 @@ import {
 } from "lucide-react";
 import { formatLatency } from "@/lib/format";
 import {
+  buildLiveTriagePipeline,
+  type LiveTriageState,
+} from "@/lib/liveTriagePipeline";
+import {
   buildTriagePipeline,
+  type LiveToolCallSummary,
   type PipelineStage,
   type PipelineStageStatus,
 } from "@/lib/triagePipeline";
@@ -20,6 +25,7 @@ export interface AiTriagePipelineProps {
   variant?: "full" | "compact";
   isRunning?: boolean;
   receiverCount?: number | null;
+  liveState?: LiveTriageState | null;
 }
 
 interface StageStyleSpec {
@@ -80,6 +86,24 @@ function StageStatusIcon({
   }
 }
 
+const LIVE_TOOL_STATUS_META: Record<
+  LiveToolCallSummary["status"],
+  { label: string; style: string }
+> = {
+  ok: {
+    label: "正常",
+    style: "border-[#CBE0D5] bg-[#EDF4F0] text-[#3B6757]",
+  },
+  not_found: {
+    label: "未找到",
+    style: "border-[#EADAB7] bg-[#FAF4E6] text-[#8B641E]",
+  },
+  denied: {
+    label: "受限",
+    style: "border-[#EED0CB] bg-[#FBF0EE] text-[#9B3B33]",
+  },
+};
+
 function FullStageRow({
   stage,
   isLast,
@@ -88,6 +112,7 @@ function FullStageRow({
   isLast: boolean;
 }) {
   const style = STATUS_STYLES[stage.status];
+  const isRunningStage = stage.status === "running";
   return (
     <li className="relative flex gap-3.5 pb-5 last:pb-0">
       {!isLast && (
@@ -99,7 +124,7 @@ function FullStageRow({
 
       <div className="relative z-10 flex shrink-0 flex-col items-center">
         <span
-          className={`inline-flex h-8 w-8 items-center justify-center rounded-full border shadow-card ${style.indicator}`}
+          className={`inline-flex h-8 w-8 items-center justify-center rounded-full border shadow-card ${style.indicator} ${isRunningStage ? "ring-2 ring-[#D4DFEC]/80" : ""}`}
           title={`步骤 ${stage.stepNo}：${stage.statusLabel}`}
         >
           <StageStatusIcon status={stage.status} />
@@ -107,7 +132,7 @@ function FullStageRow({
       </div>
 
       <div
-        className={`min-w-0 flex-1 rounded-xl border bg-porcelain/65 px-4 py-3 ${style.rowBorder}`}
+        className={`min-w-0 flex-1 rounded-xl border bg-porcelain/65 px-4 py-3 transition-colors ${style.rowBorder}`}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -120,6 +145,12 @@ function FullStageRow({
             <span
               className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${style.pill}`}
             >
+              {isRunningStage && (
+                <span
+                  aria-hidden="true"
+                  className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-[#4A6282]"
+                />
+              )}
               {stage.statusLabel}
             </span>
           </div>
@@ -146,6 +177,42 @@ function FullStageRow({
                 {fact}
               </li>
             ))}
+          </ul>
+        )}
+
+        {stage.liveToolCalls && stage.liveToolCalls.length > 0 && (
+          <ul
+            className="mt-2.5 space-y-1.5"
+            aria-label="实时只读工具调用记录"
+          >
+            {stage.liveToolCalls.map((call) => {
+              const callMeta = LIVE_TOOL_STATUS_META[call.status];
+              return (
+                <li
+                  key={`live-tool-${call.seqNo}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-white px-3 py-2 text-xs"
+                >
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                      #{call.seqNo}
+                    </span>
+                    <span className="font-mono font-medium text-ink-primary">
+                      {call.toolName}
+                      {call.orderId ? `(${call.orderId})` : ""}
+                    </span>
+                    <span
+                      className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${callMeta.style}`}
+                    >
+                      {callMeta.label}
+                    </span>
+                    <span className="text-ink-secondary">{call.summary}</span>
+                  </div>
+                  <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                    {formatLatency(call.latencyMs)}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>
@@ -214,8 +281,12 @@ export function AiTriagePipeline({
   variant = "full",
   isRunning = false,
   receiverCount = null,
+  liveState = null,
 }: AiTriagePipelineProps) {
-  const model = buildTriagePipeline(detail, { isRunning, receiverCount });
+  const model = liveState
+    ? buildLiveTriagePipeline(liveState, { receiverCount })
+    : buildTriagePipeline(detail, { isRunning, receiverCount });
+  const effectiveIsRunning = liveState ? liveState.isRunning : isRunning;
   const runBadgeText = model.effectiveRun
     ? `生效运行 Run #${model.effectiveRun.run_no}`
     : "无生效运行";
@@ -279,10 +350,12 @@ export function AiTriagePipeline({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isRunning && (
+          {effectiveIsRunning && (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#D4DFEC] bg-[#EEF2F7] px-2.5 py-0.5 text-xs font-medium text-[#4A6282]">
               <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-              实时分析中
+              <span>
+                {liveState?.runNo ? `实时分析中 · Run #${liveState.runNo}` : "实时分析中"}
+              </span>
             </span>
           )}
           <span

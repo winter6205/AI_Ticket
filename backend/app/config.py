@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 import json
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl, urlsplit
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
@@ -42,6 +42,17 @@ def redact_secrets(text: str, secrets: Iterable[str]) -> str:
     for secret in ordered:
         redacted = redacted.replace(secret, "[REDACTED]")
     return redacted
+
+
+def redact_json_value(value: Any, secrets: Iterable[str]) -> Any:
+    """Recursively scrub secrets from JSON-serializable values."""
+    if isinstance(value, str):
+        return redact_secrets(value, secrets)
+    if isinstance(value, dict):
+        return {str(k): redact_json_value(v, secrets) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact_json_value(item, secrets) for item in value]
+    return value
 
 
 def _is_present(value: object) -> bool:

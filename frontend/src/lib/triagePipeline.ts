@@ -44,6 +44,15 @@ export interface OrderFactSummary {
   payments: PaymentFactSummary[];
 }
 
+export interface LiveToolCallSummary {
+  seqNo: number;
+  toolName: string;
+  orderId: string | null;
+  status: "ok" | "not_found" | "denied";
+  latencyMs: number;
+  summary: string;
+}
+
 export interface PipelineStage {
   key: PipelineStageKey;
   stepNo: 1 | 2 | 3 | 4 | 5;
@@ -53,6 +62,7 @@ export interface PipelineStage {
   summary: string;
   facts: string[];
   latencyMs: number | null;
+  liveToolCalls?: LiveToolCallSummary[];
 }
 
 export interface TriagePipelineModel {
@@ -69,7 +79,7 @@ export interface BuildTriagePipelineOptions {
   receiverCount?: number | null;
 }
 
-function asNonEmptyString(value: unknown): string | null {
+export function asNonEmptyString(value: unknown): string | null {
   if (typeof value !== "string") {
     return null;
   }
@@ -92,7 +102,7 @@ function formatCentsWithCurrency(cents: unknown, currency: string): string {
   return `${(numeric / 100).toFixed(2)} ${currency}`;
 }
 
-function selectLatestRun(detail: AdminTicketDetail): AnalysisRun | null {
+export function selectLatestRun(detail: AdminTicketDetail): AnalysisRun | null {
   if (detail.analysis_runs.length === 0) {
     return null;
   }
@@ -131,7 +141,7 @@ function findRelevantToolCall(
   return matchingName[matchingName.length - 1];
 }
 
-function extractOrderFacts(
+export function extractOrderFacts(
   detail: AdminTicketDetail,
   run: AnalysisRun,
 ): OrderFactSummary | null {
@@ -250,7 +260,12 @@ function sumToolLatencyMs(run: AnalysisRun | null): number | null {
   return hasNumeric ? total : null;
 }
 
-function buildOrderResolutionStage(detail: AdminTicketDetail): PipelineStage {
+export function buildOrderResolutionStage(detail: {
+  submitted_order_id: string | null;
+  effective_order_id: string | null;
+  order_source: AdminTicketDetail["order_source"] | string;
+  order_candidates: string[];
+}): PipelineStage {
   const candidates = detail.order_candidates ?? [];
   const isAmbiguous =
     detail.order_source === "AMBIGUOUS" ||
@@ -853,7 +868,7 @@ function buildAlertDispatchStage(
   };
 }
 
-function resolveOverallStatus(
+export function resolveOverallStatus(
   stages: PipelineStage[],
   isRunning: boolean,
 ): PipelineStageStatus {

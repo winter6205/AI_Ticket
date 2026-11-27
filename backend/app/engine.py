@@ -1,7 +1,9 @@
 """Core TicketEngine domain module owning state transitions and SQLite invariants."""
 
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -11,7 +13,7 @@ import threading
 import time
 from typing import Any
 
-from app.config import Settings, redact_secrets
+from app.config import Settings, redact_json_value, redact_secrets
 from app.constants import (
     ACTOR_ADMIN,
     ACTOR_CUSTOMER,
@@ -60,6 +62,7 @@ from app.schemas import (
 )
 from app.seams import (
     AnalysisOutcome,
+    AnalysisProgressEvent,
     AnalysisRequest,
     AnalyzerSeam,
     DeliveryOutcome,
@@ -132,6 +135,102 @@ def _format_notification_text(
 
 def _escape_like(term: str) -> str:
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _emit_progress(
+    on_progress: Callable[[AnalysisProgressEvent], None] | None,
+    event: str,
+    data: dict[str, Any],
+) -> None:
+    if on_progress is None:
+        return
+    try:
+        on_progress(AnalysisProgressEvent(event=event, data=data))
+    except Exception:
+        # EXIT: progress observer errors must never abort or fail persistence.
+        return
+
+
+def _format_tool_called_payload(
+    record: ToolCallRecord, secrets: Iterable[str]
+) -> dict[str, Any]:
+    secret_tuple = tuple(secrets)
+    safe_args = redact_json_value(record.arguments, secret_tuple)
+    safe_result = redact_json_value(record.result, secret_tuple)
+    if not isinstance(safe_args, dict):
+        safe_args = {}
+    if not isinstance(safe_result, dict):
+        safe_result = {"value": safe_result}
+
+    if safe_result.get("denied") is True:
+        tool_status = "denied"
+        summary = str(safe_result.get("reason") or "Order access denied")
+    elif safe_result.get("exists") is False:
+        tool_status = "not_found"
+        order_id = str(safe_args.get("order_id") or "")
+        if record.tool_name == "query_payment":
+            summary = f"订单 {order_id} 无支付记录"
+        else:
+            summary = str(safe_result.get("message") or f"订单 {order_id} 不存在")
+    else:
+        tool_status = "ok"
+        order_id = str(safe_args.get("order_id") or "")
+        if record.tool_name == "query_order":
+            summary = f"订单 {order_id} 状态：{safe_result.get('status', '未知')}"
+        elif record.tool_name == "query_payment":
+            count = int(safe_result.get("successful_payment_count", 0))
+            cents = int(safe_result.get("total_success_amount_cents", 0))
+            currency = str(safe_result.get("currency") or "CNY")
+            summary = (
+                f"订单 {order_id} 成功支付 {count} 笔，合计 {cents / 100:.2f} {currency}"
+            )
+        else:
+            summary = json.dumps(safe_result, ensure_ascii=False)[:200]
+
+    return {
+        "seq_no": int(record.seq_no),
+        "tool_name": str(record.tool_name),
+        "arguments": safe_args,
+        "status": tool_status,
+        "latency_ms": int(record.latency_ms),
+        "summary": redact_secrets(summary, secret_tuple),
+        "result": safe_result,
+    }
+
+
+@dataclass(frozen=True)
+class ReservedReanalysis:
+    """Synchronous reservation handle created before starting reanalysis execution."""
+
+    ticket_id: int
+    ticket_no: str
+    run_id: int
+    run_no: int
+    request: AnalysisRequest
+
+
+@dataclass(frozen=True)
+class _FinalizedRunResult:
+    succeeded: bool
+    error_message: str | None
+    category: str | None = None
+    priority: str | None = None
+    summary: str | None = None
+    department_id: str | None = None
+    department_name: str | None = None
+    assignee_name: str | None = None
+    assignee_overridden: bool = False
+    existing_notification_status: str = "NONE"
+    claimed_attempt: tuple[int, str] | None = None
+    unrecorded_calls: tuple[ToolCallRecord, ...] = ()
+
+
+@dataclass(frozen=True)
+class _DeliveryResult:
+    status: str
+    http_status: int | None
+    error_message: str | None
+    latency_ms: int
 
 
 class TicketEngine:
@@ -406,17 +505,16 @@ class TicketEngine:
             verified_owner_email=None,
         )
         self._execute_analysis_and_notify(
-            ticket_id=ticket_id,
+            request=analysis_request,
             run_id=run_id,
             trigger_type=TRIGGER_AUTO,
-            request=analysis_request,
         )
         return original_receipt, True
 
-    def reanalyze_ticket(
+    def reserve_reanalysis(
         self, ticket_no: str, *, actor: str = ACTOR_ADMIN
-    ) -> AdminTicketDetail:
-        """Reserve a new analysis run, execute analysis, and return updated detail."""
+    ) -> ReservedReanalysis:
+        """Reserve a single PENDING manual analysis run in a short write transaction."""
         normalized_no = ticket_no.strip()
         now = _utc_now_iso()
 
@@ -492,14 +590,97 @@ class TicketEngine:
                     enforce_order_ownership=self._settings.auth_mode == "enterprise",
                     verified_owner_email=ticket["verified_email"],
                 )
+                return ReservedReanalysis(
+                    ticket_id=int(ticket["id"]),
+                    ticket_no=ticket["ticket_no"],
+                    run_id=run_id,
+                    run_no=next_run_no,
+                    request=analysis_request,
+                )
 
-        self._execute_analysis_and_notify(
-            ticket_id=int(ticket["id"]),
-            run_id=run_id,
-            trigger_type=TRIGGER_MANUAL,
-            request=analysis_request,
+    def execute_reserved_reanalysis(
+        self,
+        reserved: ReservedReanalysis,
+        *,
+        on_progress: Callable[[AnalysisProgressEvent], None] | None = None,
+    ) -> AdminTicketDetail:
+        """Execute a reserved reanalysis run, emit progress events, and reconcile detail."""
+        order_status = (
+            "ambiguous"
+            if reserved.request.order_source == "AMBIGUOUS"
+            else ("resolved" if reserved.request.effective_order_id else "none")
         )
-        return self.get_admin_ticket(normalized_no)
+        _emit_progress(
+            on_progress,
+            "order_resolved",
+            {
+                "ticket_no": reserved.ticket_no,
+                "run_id": reserved.run_id,
+                "run_no": reserved.run_no,
+                "submitted_order_id": reserved.request.submitted_order_id,
+                "effective_order_id": reserved.request.effective_order_id,
+                "order_source": reserved.request.order_source,
+                "order_candidates": list(reserved.request.order_candidates),
+                "status": order_status,
+            },
+        )
+
+        try:
+            finalized = self._execute_analysis_and_notify(
+                request=reserved.request,
+                run_id=reserved.run_id,
+                trigger_type=TRIGGER_MANUAL,
+                on_progress=on_progress,
+            )
+        except Exception as exc:
+            # EXIT: finalize any still-pending reserved run before surfacing a terminal failure event.
+            safe_error = redact_secrets(
+                f"{type(exc).__name__}: {exc}", self._secrets
+            )
+            self._fail_pending_run_if_needed(
+                ticket_id=reserved.ticket_id,
+                run_id=reserved.run_id,
+                safe_error=safe_error,
+            )
+            if on_progress is None:
+                raise
+            detail = self.get_admin_ticket(reserved.ticket_no)
+            _emit_progress(
+                on_progress,
+                "failed",
+                {
+                    "error_message": safe_error,
+                    "detail": detail.model_dump(),
+                },
+            )
+            return detail
+
+        detail = self.get_admin_ticket(reserved.ticket_no)
+        if finalized is not None and finalized.succeeded:
+            _emit_progress(on_progress, "completed", {"detail": detail.model_dump()})
+        else:
+            raw_error = (
+                finalized.error_message
+                if finalized is not None and finalized.error_message
+                else detail.analysis_error or "Analysis failed"
+            )
+            safe_error = redact_secrets(raw_error, self._secrets)
+            _emit_progress(
+                on_progress,
+                "failed",
+                {
+                    "error_message": safe_error,
+                    "detail": detail.model_dump(),
+                },
+            )
+        return detail
+
+    def reanalyze_ticket(
+        self, ticket_no: str, *, actor: str = ACTOR_ADMIN
+    ) -> AdminTicketDetail:
+        """Reserve a new analysis run, execute analysis, and return updated detail."""
+        reserved = self.reserve_reanalysis(ticket_no, actor=actor)
+        return self.execute_reserved_reanalysis(reserved)
 
     def retry_notification(
         self,
@@ -1336,63 +1517,106 @@ class TicketEngine:
         ).fetchone()
         return row["name"] if row is not None else None
 
-    def _execute_analysis_and_notify(
+    def _fail_pending_run_if_needed(
+        self, *, ticket_id: int, run_id: int, safe_error: str
+    ) -> None:
+        now = _utc_now_iso()
+        with closing(open_connection(self._db_path)) as conn:
+            with write_transaction(conn):
+                run_row = conn.execute(
+                    "SELECT status FROM analysis_runs WHERE id = ?", (run_id,)
+                ).fetchone()
+                if run_row is None or run_row["status"] != "PENDING":
+                    return
+                conn.execute(
+                    """
+                    UPDATE analysis_runs
+                    SET status = 'FAILED', error_message = ?
+                    WHERE id = ? AND status = 'PENDING'
+                    """,
+                    (safe_error, run_id),
+                )
+                conn.execute(
+                    """
+                    UPDATE tickets
+                    SET analysis_status = 'FAILED',
+                        analysis_error = ?,
+                        latest_run_id = ?,
+                        updated_at = ?
+                    WHERE id = ? AND analysis_status = 'PENDING'
+                    """,
+                    (safe_error, run_id, now, ticket_id),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO ticket_events (
+                        ticket_id, event_type, actor, payload_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ticket_id,
+                        EVENT_ANALYSIS_FAILED,
+                        ACTOR_SYSTEM,
+                        json.dumps(
+                            {"run_id": run_id, "error_message": safe_error},
+                            ensure_ascii=False,
+                        ),
+                        now,
+                    ),
+                )
+
+    def _persist_live_tool_call(
         self,
         *,
         ticket_id: int,
         run_id: int,
-        trigger_type: str,
-        request: AnalysisRequest,
-    ) -> None:
-        persisted_seq_nos: set[int] = set()
-        seq_lock = threading.Lock()
-        timed_out = threading.Event()
+        record: ToolCallRecord,
+        persisted_seq_nos: set[int],
+    ) -> bool:
+        if record.seq_no in persisted_seq_nos:
+            return False
+        now_call = _utc_now_iso()
+        with closing(open_connection(self._db_path)) as conn:
+            with write_transaction(conn):
+                run_row = conn.execute(
+                    "SELECT status FROM analysis_runs WHERE id = ?", (run_id,)
+                ).fetchone()
+                if run_row is None or run_row["status"] != "PENDING":
+                    return False
+                conn.execute(
+                    """
+                    INSERT INTO tool_calls (
+                        run_id, ticket_id, seq_no, tool_name,
+                        arguments_json, result_json, latency_ms, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        run_id,
+                        ticket_id,
+                        record.seq_no,
+                        record.tool_name,
+                        json.dumps(record.arguments, ensure_ascii=False),
+                        json.dumps(record.result, ensure_ascii=False),
+                        int(record.latency_ms),
+                        now_call,
+                    ),
+                )
+                persisted_seq_nos.add(record.seq_no)
+                return True
 
-        def on_tool_call(record: ToolCallRecord) -> None:
-            if timed_out.is_set():
-                return
-            with seq_lock:
-                if record.seq_no in persisted_seq_nos:
-                    return
-                now_call = _utc_now_iso()
-                with closing(open_connection(self._db_path)) as conn:
-                    with write_transaction(conn):
-                        run_row = conn.execute(
-                            "SELECT status FROM analysis_runs WHERE id = ?", (run_id,)
-                        ).fetchone()
-                        if run_row is None or run_row["status"] != "PENDING":
-                            return
-                        conn.execute(
-                            """
-                            INSERT INTO tool_calls (
-                                run_id, ticket_id, seq_no, tool_name,
-                                arguments_json, result_json, latency_ms, created_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                run_id,
-                                ticket_id,
-                                record.seq_no,
-                                record.tool_name,
-                                json.dumps(record.arguments, ensure_ascii=False),
-                                json.dumps(record.result, ensure_ascii=False),
-                                int(record.latency_ms),
-                                now_call,
-                            ),
-                        )
-                        persisted_seq_nos.add(record.seq_no)
-
-        request.on_tool_call = on_tool_call
+    def _run_analyzer_with_deadline(
+        self, request: AnalysisRequest, timed_out: threading.Event
+    ) -> AnalysisOutcome:
         started = time.monotonic()
         executor = ThreadPoolExecutor(max_workers=1)
         try:
             future = executor.submit(self._analyzer.analyze, request)
             try:
-                outcome = future.result(timeout=request.deadline_seconds + 1.0)
+                return future.result(timeout=request.deadline_seconds + 1.0)
             except FuturesTimeoutError:
                 timed_out.set()
                 elapsed_ms = int((time.monotonic() - started) * 1000)
-                outcome = AnalysisOutcome(
+                return AnalysisOutcome(
                     succeeded=False,
                     model_name=self._settings.model_name,
                     error_message=f"Analysis exceeded deadline of {request.deadline_seconds}s",
@@ -1401,7 +1625,7 @@ class TicketEngine:
             except Exception as exc:
                 # EXIT: unexpected analyzer exceptions become FAILED runs while keeping the ticket.
                 elapsed_ms = int((time.monotonic() - started) * 1000)
-                outcome = AnalysisOutcome(
+                return AnalysisOutcome(
                     succeeded=False,
                     model_name=self._settings.model_name,
                     error_message=redact_secrets(str(exc), self._secrets),
@@ -1410,16 +1634,169 @@ class TicketEngine:
         finally:
             executor.shutdown(wait=False, cancel_futures=True)
 
-        claimed = self._finalize_analysis_run(
+    def _evaluate_and_emit_notification(
+        self,
+        *,
+        ticket_id: int,
+        finalized: _FinalizedRunResult,
+        on_progress: Callable[[AnalysisProgressEvent], None] | None,
+    ) -> None:
+        if finalized.claimed_attempt is not None:
+            attempt_id, payload_text = finalized.claimed_attempt
+            delivery = self._deliver_attempt(ticket_id, attempt_id, payload_text)
+            _emit_progress(
+                on_progress,
+                "notification_evaluated",
+                {
+                    "notification_status": delivery.status,
+                    "attempt_id": attempt_id,
+                    "attempted": True,
+                    "reason": "high_priority_alert",
+                    "http_status": delivery.http_status,
+                    "error_message": delivery.error_message,
+                    "latency_ms": delivery.latency_ms,
+                },
+            )
+            return
+
+        reason = (
+            "priority_not_high"
+            if finalized.priority != "高"
+            else f"preserved_{finalized.existing_notification_status.lower()}"
+        )
+        _emit_progress(
+            on_progress,
+            "notification_evaluated",
+            {
+                "notification_status": finalized.existing_notification_status,
+                "attempt_id": None,
+                "attempted": False,
+                "reason": reason,
+                "http_status": None,
+                "error_message": None,
+                "latency_ms": None,
+            },
+        )
+
+    def _emit_post_finalization_events(
+        self,
+        *,
+        ticket_id: int,
+        outcome: AnalysisOutcome,
+        finalized: _FinalizedRunResult,
+        validation_already_emitted: bool,
+        on_progress: Callable[[AnalysisProgressEvent], None] | None,
+    ) -> None:
+        for record in finalized.unrecorded_calls:
+            _emit_progress(
+                on_progress,
+                "tool_called",
+                _format_tool_called_payload(record, self._secrets),
+            )
+
+        if not finalized.succeeded:
+            if not validation_already_emitted and outcome.succeeded:
+                safe_issue = finalized.error_message or "Analysis validation failed"
+                _emit_progress(
+                    on_progress,
+                    "validation_completed",
+                    {
+                        "valid": False,
+                        "issues": [safe_issue],
+                        "summary": f"校验未通过：{safe_issue}",
+                    },
+                )
+            return
+
+        if not validation_already_emitted:
+            _emit_progress(
+                on_progress,
+                "validation_completed",
+                {
+                    "valid": True,
+                    "issues": [],
+                    "category": finalized.category,
+                    "priority": finalized.priority,
+                    "summary": redact_secrets(finalized.summary or "", self._secrets),
+                },
+            )
+        _emit_progress(
+            on_progress,
+            "routing_applied",
+            {
+                "priority": finalized.priority,
+                "category": finalized.category,
+                "department_id": finalized.department_id,
+                "assigned_department": finalized.department_name or "未分配",
+                "assigned_owner": finalized.assignee_name or "未分配",
+                "assignee_overridden": finalized.assignee_overridden,
+            },
+        )
+        self._evaluate_and_emit_notification(
             ticket_id=ticket_id,
+            finalized=finalized,
+            on_progress=on_progress,
+        )
+
+    def _execute_analysis_and_notify(
+        self,
+        *,
+        request: AnalysisRequest,
+        run_id: int,
+        trigger_type: str,
+        on_progress: Callable[[AnalysisProgressEvent], None] | None = None,
+    ) -> _FinalizedRunResult | None:
+        persisted_seq_nos: set[int] = set()
+        seq_lock = threading.Lock()
+        timed_out = threading.Event()
+        emitted_validation = False
+
+        def handle_analyzer_progress(progress: AnalysisProgressEvent) -> None:
+            nonlocal emitted_validation
+            if progress.event == "validation_completed":
+                with seq_lock:
+                    emitted_validation = True
+            _emit_progress(on_progress, progress.event, progress.data)
+
+        def on_tool_call(record: ToolCallRecord) -> None:
+            if timed_out.is_set():
+                return
+            with seq_lock:
+                persisted = self._persist_live_tool_call(
+                    ticket_id=request.ticket_id,
+                    run_id=run_id,
+                    record=record,
+                    persisted_seq_nos=persisted_seq_nos,
+                )
+            if persisted:
+                payload = _format_tool_called_payload(record, self._secrets)
+                _emit_progress(on_progress, "tool_called", payload)
+
+        if on_progress is not None:
+            request.on_progress = handle_analyzer_progress
+        request.on_tool_call = on_tool_call
+
+        outcome = self._run_analyzer_with_deadline(request, timed_out)
+        finalized = self._finalize_analysis_run(
+            ticket_id=request.ticket_id,
             run_id=run_id,
             trigger_type=trigger_type,
             outcome=outcome,
             persisted_seq_nos=persisted_seq_nos,
         )
-        if claimed is not None:
-            attempt_id, payload_text = claimed
-            self._deliver_attempt(ticket_id, attempt_id, payload_text)
+        if finalized is None:
+            return None
+
+        with seq_lock:
+            validation_already_emitted = emitted_validation
+        self._emit_post_finalization_events(
+            ticket_id=request.ticket_id,
+            outcome=outcome,
+            finalized=finalized,
+            validation_already_emitted=validation_already_emitted,
+            on_progress=on_progress,
+        )
+        return finalized
 
     def _persist_unrecorded_tool_calls(
         self,
@@ -1430,7 +1807,8 @@ class TicketEngine:
         tool_calls: list[ToolCallRecord],
         persisted_seq_nos: set[int],
         now: str,
-    ) -> None:
+    ) -> list[ToolCallRecord]:
+        newly_persisted: list[ToolCallRecord] = []
         for record in tool_calls:
             if record.seq_no in persisted_seq_nos:
                 continue
@@ -1453,6 +1831,8 @@ class TicketEngine:
                 ),
             )
             persisted_seq_nos.add(record.seq_no)
+            newly_persisted.append(record)
+        return newly_persisted
 
     def _apply_analysis_success(
         self,
@@ -1463,7 +1843,7 @@ class TicketEngine:
         outcome: AnalysisOutcome,
         cost_usd: float | None,
         now: str,
-    ) -> tuple[str | None, str | None, str]:
+    ) -> tuple[str | None, str | None, str | None, str]:
         summary = (outcome.summary or "").strip()
         suggestion = (outcome.suggestion or "").strip()
         category = str(outcome.category)
@@ -1503,14 +1883,16 @@ class TicketEngine:
 
         routed_dept_id = CATEGORY_TO_DEPARTMENT[category]
         routed_dept = conn.execute(
-            "SELECT id, default_assignee FROM departments WHERE id = ?",
+            "SELECT id, name, default_assignee FROM departments WHERE id = ?",
             (routed_dept_id,),
         ).fetchone()
         if int(ticket["assignee_overridden"]) == 0 and routed_dept is not None:
             effective_dept_id = routed_dept["id"]
+            effective_dept_name = routed_dept["name"]
             effective_assignee = routed_dept["default_assignee"]
         else:
             effective_dept_id = ticket["department_id"]
+            effective_dept_name = self._lookup_department_name(conn, effective_dept_id)
             effective_assignee = ticket["assignee_name"]
 
         conn.execute(
@@ -1562,7 +1944,7 @@ class TicketEngine:
                 now,
             ),
         )
-        return effective_dept_id, effective_assignee, summary
+        return effective_dept_id, effective_dept_name, effective_assignee, summary
 
     def _apply_analysis_failure(
         self,
@@ -1692,7 +2074,7 @@ class TicketEngine:
         trigger_type: str,
         outcome: AnalysisOutcome,
         persisted_seq_nos: set[int],
-    ) -> tuple[int, str] | None:
+    ) -> _FinalizedRunResult | None:
         now = _utc_now_iso()
         validated_success = self._is_valid_success_outcome(outcome)
         error_msg = (
@@ -1718,7 +2100,7 @@ class TicketEngine:
                 if run_row is None or ticket is None or run_row["status"] != "PENDING":
                     return None
 
-                self._persist_unrecorded_tool_calls(
+                unrecorded_calls = self._persist_unrecorded_tool_calls(
                     conn,
                     ticket_id=ticket_id,
                     run_id=run_id,
@@ -1727,29 +2109,38 @@ class TicketEngine:
                     now=now,
                 )
                 if not validated_success:
+                    resolved_error = safe_error or "Analysis failed"
                     self._apply_analysis_failure(
                         conn,
                         ticket_id=ticket_id,
                         run_id=run_id,
                         outcome=outcome,
-                        safe_error=safe_error or "Analysis failed",
+                        safe_error=resolved_error,
                         cost_usd=cost_usd,
                         now=now,
                     )
-                    return None
+                    return _FinalizedRunResult(
+                        succeeded=False,
+                        error_message=resolved_error,
+                        unrecorded_calls=tuple(unrecorded_calls),
+                    )
 
-                effective_dept_id, effective_assignee, summary = (
-                    self._apply_analysis_success(
-                        conn,
-                        ticket=ticket,
-                        run_id=run_id,
-                        outcome=outcome,
-                        cost_usd=cost_usd,
-                        now=now,
-                    )
+                (
+                    effective_dept_id,
+                    effective_dept_name,
+                    effective_assignee,
+                    summary,
+                ) = self._apply_analysis_success(
+                    conn,
+                    ticket=ticket,
+                    run_id=run_id,
+                    outcome=outcome,
+                    cost_usd=cost_usd,
+                    now=now,
                 )
+                claimed_attempt: tuple[int, str] | None = None
                 if outcome.priority == "高" and ticket["notification_status"] == "NONE":
-                    return self._claim_notification_attempt(
+                    claimed_attempt = self._claim_notification_attempt(
                         conn,
                         ticket=ticket,
                         summary=summary,
@@ -1759,11 +2150,24 @@ class TicketEngine:
                         trigger_type=trigger_type,
                         now=now,
                     )
-                return None
+                return _FinalizedRunResult(
+                    succeeded=True,
+                    error_message=None,
+                    category=str(outcome.category),
+                    priority=str(outcome.priority),
+                    summary=summary,
+                    department_id=effective_dept_id,
+                    department_name=effective_dept_name,
+                    assignee_name=effective_assignee,
+                    assignee_overridden=bool(ticket["assignee_overridden"]),
+                    existing_notification_status=ticket["notification_status"],
+                    claimed_attempt=claimed_attempt,
+                    unrecorded_calls=tuple(unrecorded_calls),
+                )
 
     def _deliver_attempt(
         self, ticket_id: int, attempt_id: int, payload_text: str
-    ) -> None:
+    ) -> _DeliveryResult:
         try:
             delivery = self._notifier.send_text(payload_text)
             if delivery.status not in ("SENT", "FAILED", "UNKNOWN"):
@@ -1801,7 +2205,12 @@ class TicketEngine:
                     (attempt_id, ticket_id),
                 ).fetchone()
                 if attempt is None or attempt["status"] != "SENDING":
-                    return
+                    return _DeliveryResult(
+                        status=attempt["status"] if attempt is not None else delivery.status,
+                        http_status=delivery.http_status,
+                        error_message=safe_error,
+                        latency_ms=int(delivery.latency_ms),
+                    )
 
                 conn.execute(
                     """
@@ -1852,3 +2261,9 @@ class TicketEngine:
                         now,
                     ),
                 )
+        return _DeliveryResult(
+            status=delivery.status,
+            http_status=delivery.http_status,
+            error_message=safe_error,
+            latency_ms=int(delivery.latency_ms),
+        )
