@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import json
+import logging
 import threading
 import time
 from typing import Any, TypedDict
@@ -27,6 +28,7 @@ from app.seams import (
 )
 
 _GRAPH_RECURSION_LIMIT = 8
+logger = logging.getLogger(__name__)
 
 
 class AnalysisDeadlineError(Exception):
@@ -253,6 +255,13 @@ class LangGraphAnalyzerAdapter:
             latency_ms = max(0, int((time.monotonic() - started) * 1000))
             raw_error = f"{type(exc).__name__}: {exc}"
             safe_error = redact_secrets(raw_error, self._settings.known_secrets())
+            log_message = (
+                f"Ticket analysis failed ticket_no={request.ticket_no} "
+                f"error={' '.join(safe_error.split())}"
+            )
+            if len(log_message) > 500:
+                log_message = f"{log_message[:497]}..."
+            logger.warning("%s", log_message)
             return AnalysisOutcome(
                 succeeded=False,
                 model_name=self._settings.model_name,

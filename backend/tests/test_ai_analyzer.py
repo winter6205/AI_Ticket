@@ -629,12 +629,97 @@ class TestPromptAndValidator(unittest.TestCase):
             raw = json.dumps({"category": "支付与退款", "priority": "中", "summary": "客户咨询退款进度", "suggestion": suggestion}, ensure_ascii=False)
             validate_and_reconcile(raw, request, [])
 
-        for safe in ("请勿告知客户退款已完成。", "不要告知客户退款已完成。", "在退款实际完成前不要向客户宣称已退款或退款已完成。"):
+        for safe in (
+            "请勿告知客户退款已完成。",
+            "不要告知客户退款已完成。",
+            "在退款实际完成前不要向客户宣称已退款或退款已完成。",
+            "切勿在系统中宣称退款已完成",
+            "在退款实际完成前不得向客户声称退款已完成",
+            "请勿直接告知客户已完成退款，需售后人工核实",
+            "需核实是否退款已完成，避免误导客户",
+            "Do not tell the customer that refund has been issued.",
+            "Please avoid claiming that the refund completed before verification.",
+            "We cannot confirm whether the refund has been processed.",
+            "Do not confirm without verifying that already refunded is false.",
+            "Never say refund has been issued; check records first.",
+            "无需重复确认退款已完成状态，应先核实流水。",
+            "尚未核实，不可向客户承诺退款已完成。",
+            "严禁在未核对前向客户告知已完成退款。",
+        ):
             with self.subTest(safe=safe):
                 check(safe)
-        for unsafe in ("退款已完成。", "未核实，但退款已完成。", "请勿告知客户退款已完成，但实际上退款已完成。", "不要向客户宣称已退款或退款已完成，但实际上退款已完成。"):
+        for unsafe in (
+            "退款已完成。",
+            "已为您退款，请查收。",
+            "订单 A1002 退款已完成。",
+            "未核实，但退款已完成。",
+            "请勿告知客户退款已完成，但实际上退款已完成。",
+            "不要向客户宣称已退款或退款已完成，但实际上退款已完成。",
+            "切勿向客户宣称退款；目前已完成退款。",
+            "客户未提供截图，已为您退款。",
+            "客户未确认但已完成退款。",
+            "Do not worry. Refund has been processed.",
+            "No issue found, but refund completed.",
+            "Cannot confirm earlier steps; however refund has been issued.",
+            "尚未核对；而是已完成退款。",
+            "无需等待；不过已为您退款。",
+        ):
             with self.subTest(unsafe=unsafe), self.assertRaises(AnalysisOutputError):
                 check(unsafe)
+
+    def test_validation_failures_include_collapsed_bounded_diagnostic_snippets(self) -> None:
+        req = _make_request(
+            description="订单 A1001 发货与退款进度",
+            effective_order_id="A1001",
+            order_source="BODY",
+        )
+        long_prefix = "前置说明 " * 30
+        long_suffix = " 后续说明" * 30
+        refund_raw = json.dumps(
+            {
+                "category": "支付与退款",
+                "priority": "中",
+                "summary": f"{long_prefix}\n\n   订单 A1001   已为您退款   请查收{long_suffix}",
+                "suggestion": "请核实。",
+            },
+            ensure_ascii=False,
+        )
+        with self.assertRaises(AnalysisOutputError) as refund_ctx:
+            validate_and_reconcile(refund_raw, req, [])
+        refund_msg = str(refund_ctx.exception)
+        self.assertTrue(
+            refund_msg.startswith("Model output claims an unsupported completed refund"),
+            refund_msg,
+        )
+        self.assertIn("已为您退款", refund_msg)
+        self.assertNotIn("\n", refund_msg)
+        self.assertNotIn("   ", refund_msg)
+        _, _, refund_snippet = refund_msg.partition(": ")
+        self.assertTrue(refund_snippet)
+        self.assertLessEqual(len(refund_snippet), 120)
+
+        ship_raw = json.dumps(
+            {
+                "category": "其他",
+                "priority": "中",
+                "summary": f"{long_prefix}\n\t订单 A1001   已发货   请注意查收{long_suffix}",
+                "suggestion": "请耐心等待。",
+            },
+            ensure_ascii=False,
+        )
+        with self.assertRaises(AnalysisOutputError) as ship_ctx:
+            validate_and_reconcile(ship_raw, req, [])
+        ship_msg = str(ship_ctx.exception)
+        self.assertTrue(
+            ship_msg.startswith("Model output claims shipment status for a non-existent order"),
+            ship_msg,
+        )
+        self.assertIn("已发货", ship_msg)
+        self.assertNotIn("\n", ship_msg)
+        self.assertNotIn("   ", ship_msg)
+        _, _, ship_snippet = ship_msg.partition(": ")
+        self.assertTrue(ship_snippet)
+        self.assertLessEqual(len(ship_snippet), 120)
 
     def test_ambiguous_order_and_widespread_outage_paths(self) -> None:
         req_ambiguous = _make_request(
@@ -1004,6 +1089,71 @@ class TestLangGraphAnalyzerAdapter(unittest.TestCase):
             self.assertIsNone(outcome.usage.prompt_tokens)
             self.assertIsNone(outcome.usage.completion_tokens)
             self.assertIsNone(outcome.usage.total_tokens)
+
+    def test_rejected_output_redacts_secrets_and_logs_truncated_sanitized_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "test.db")
+            _seed_sandbox_db(db_path)
+            secret = "sk-live-super-secret-token-42"
+
+            # 1) Rejected model output containing a secret inside the offending snippet
+            fake_model = _ScriptedFakeModel(
+                [
+                    AIMessage(
+                        content=json.dumps(
+                            {
+                                "category": "支付与退款",
+                                "priority": "中",
+                                "summary": "客户咨询退款进度",
+                                "suggestion": f"凭密钥 {secret} 已为您退款，请查收。",
+                            },
+                            ensure_ascii=False,
+                        )
+                    )
+                ]
+            )
+            adapter = LangGraphAnalyzerAdapter(
+                settings=_make_settings(api_key=secret),
+                db_path=db_path,
+                llm_factory=lambda _timeout: fake_model,
+            )
+            req = _make_request(description="什么时候退款？")
+            with self.assertLogs("app.ai.analyzer", level="WARNING") as captured:
+                outcome = adapter.analyze(req)
+
+            self.assertFalse(outcome.succeeded)
+            self.assertIsNotNone(outcome.error_message)
+            self.assertIn("Model output claims an unsupported completed refund", outcome.error_message)
+            self.assertNotIn(secret, outcome.error_message)
+            self.assertIn("[REDACTED]", outcome.error_message)
+            self.assertEqual(len(captured.records), 1)
+            logged = captured.records[0].getMessage()
+            self.assertIn(req.ticket_no, logged)
+            self.assertIn("Model output claims an unsupported completed refund", logged)
+            self.assertNotIn(secret, logged)
+            self.assertIn("[REDACTED]", logged)
+            self.assertLessEqual(len(logged), 500)
+
+            # 2) Oversized failure error containing a secret is still redacted and truncated <= 500 chars
+            huge_model = _ScriptedFakeModel(
+                [RuntimeError(f"Upstream failure token={secret} payload=" + ("X" * 900))]
+            )
+            huge_adapter = LangGraphAnalyzerAdapter(
+                settings=_make_settings(api_key=secret),
+                db_path=db_path,
+                llm_factory=lambda _timeout: huge_model,
+            )
+            with self.assertLogs("app.ai.analyzer", level="WARNING") as huge_captured:
+                huge_outcome = huge_adapter.analyze(req)
+
+            self.assertFalse(huge_outcome.succeeded)
+            self.assertNotIn(secret, huge_outcome.error_message or "")
+            self.assertEqual(len(huge_captured.records), 1)
+            huge_logged = huge_captured.records[0].getMessage()
+            self.assertIn(req.ticket_no, huge_logged)
+            self.assertNotIn(secret, huge_logged)
+            self.assertIn("[REDACTED]", huge_logged)
+            self.assertLessEqual(len(huge_logged), 500)
 
     def test_wall_clock_deadline_expiration_preserves_partial_calls_and_ignores_late_result(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -33,3 +33,18 @@ export function extractOrderCandidates(
 
   return candidates;
 }
+
+/**
+ * Format customer-facing order reference from explicit order_id or a unique body match.
+ */
+export function formatPublicOrderDisplay(
+  orderId: string | null | undefined,
+  description: string | null | undefined,
+): string {
+  const trimmedOrderId = typeof orderId === "string" ? orderId.trim() : "";
+  if (trimmedOrderId.length > 0) {
+    return trimmedOrderId;
+  }
+  const candidates = extractOrderCandidates(null, description);
+  return candidates.length === 1 ? `已从描述识别 ${candidates[0]}` : "未填写";
+}

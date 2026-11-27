@@ -167,6 +167,7 @@ export default function AdminDashboardPage() {
       appliedQuery ||
       queueTab !== "all",
   );
+  const isEmptyDatabase = kpi !== null && kpi.total === 0 && !hasActiveFilters;
 
   return (
     <div className="space-y-6">
@@ -366,7 +367,12 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      <AdminTicketTable items={visibleItems} isLoading={isLoading} />
+      <AdminTicketTable
+        items={visibleItems}
+        isLoading={isLoading}
+        isEmptyDatabase={isEmptyDatabase}
+        mode={mode}
+      />
     </div>
   );
 }

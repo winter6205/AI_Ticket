@@ -27,7 +27,10 @@ import {
   resendVerification,
 } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
-import { extractOrderCandidates } from "@/lib/orderParser";
+import {
+  extractOrderCandidates,
+  formatPublicOrderDisplay,
+} from "@/lib/orderParser";
 import type { CreateTicketPayload, PublicTicketView } from "@/lib/types";
 import { usePublicConfig } from "@/lib/usePublicConfig";
 import { StatusBadge } from "./Badges";
@@ -97,7 +100,7 @@ const DEMO_QUICK_FILL_PRESETS: readonly DemoQuickFillPreset[] = [
     customerName: "示例客户",
     customerEmail: "demo@example.test",
     orderId: "",
-    description: "请问如何使用产品的基础功能？",
+    description: "批量采购有优惠吗？",
   },
   {
     id: "a1002",
@@ -116,6 +119,15 @@ const DEMO_QUICK_FILL_PRESETS: readonly DemoQuickFillPreset[] = [
     customerEmail: "demo@example.test",
     orderId: "A1001",
     description: "订单 A1001 疑似重复扣款，请协助核查。",
+  },
+  {
+    id: "a9999",
+    label: "订单 A9999（不存在）",
+    scenario: "order_payment",
+    customerName: "示例客户",
+    customerEmail: "demo@example.test",
+    orderId: "A9999",
+    description: "请问订单 A9999 现在发货了吗？",
   },
 ];
 
@@ -414,7 +426,7 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
           <div className="rounded-lg border border-hairline/70 bg-white px-4 py-3">
             <dt className="text-xs text-ink-muted">关联订单号</dt>
             <dd className="mt-1 font-mono text-ink-primary tabular-nums">
-              {ticket.order_id ?? "未填写"}
+              {formatPublicOrderDisplay(ticket.order_id, ticket.description)}
             </dd>
           </div>
           <div className="rounded-lg border border-hairline/70 bg-white px-4 py-3">
@@ -519,7 +531,7 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
       <div className="border-b border-hairline pb-5">
         <h2 className="text-lg font-semibold text-ink-primary">填写工单信息</h2>
         <p className="mt-1 text-sm text-ink-secondary">
-          请选择最符合您当前情况的问题类型并补充描述，系统将自动分派给相应团队。
+          请填写问题详情，系统将在受理后由 AI 自动核查并分派给相应团队。
         </p>
       </div>
 
@@ -609,12 +621,17 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
       )}
 
       <div className="mt-6">
-        <span className="mb-2.5 block text-sm font-medium text-ink-primary">
-          问题类型指引
-        </span>
+        <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
+          <span className="text-sm font-medium text-ink-primary">
+            填写示例引导
+          </span>
+          <span className="text-xs text-ink-muted">
+            仅用于切换下方输入提示，最终问题分类与优先级由后端 AI 独立核查判定
+          </span>
+        </div>
         <div
           role="radiogroup"
-          aria-label="问题类型指引"
+          aria-label="填写示例引导"
           className="grid grid-cols-1 gap-3 sm:grid-cols-3"
         >
           {SCENARIO_OPTIONS.map((option) => {
@@ -644,12 +661,6 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
                   >
                     <ScenarioIcon className="h-4 w-4" strokeWidth={1.8} />
                   </span>
-                  {selected && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-celadon shadow-card">
-                      <Check className="h-3 w-3" />
-                      <span>当前选择</span>
-                    </span>
-                  )}
                 </div>
                 <span className="mt-2.5 text-sm font-medium text-ink-primary">
                   {option.title}

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AlertCircle, Check, Clock, Loader2, MessageSquare, Search } from "lucide-react";
 import { ApiError, lookupPublicTicket } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
+import { formatPublicOrderDisplay } from "@/lib/orderParser";
 import type { PublicTicketView, TicketStatus } from "@/lib/types";
 import { StatusBadge } from "./Badges";
 
@@ -188,9 +189,9 @@ export function CustomerLookupForm({
               </dd>
             </div>
             <div className="rounded-lg border border-hairline/70 bg-porcelain px-4 py-3">
-              <dt className="text-xs text-ink-muted">填写订单号</dt>
+              <dt className="text-xs text-ink-muted">关联订单号</dt>
               <dd className="mt-1 font-mono text-ink-primary tabular-nums">
-                {ticket.order_id ?? "未填写"}
+                {formatPublicOrderDisplay(ticket.order_id, ticket.description)}
               </dd>
             </div>
             <div className="rounded-lg border border-hairline/70 bg-porcelain px-4 py-3">

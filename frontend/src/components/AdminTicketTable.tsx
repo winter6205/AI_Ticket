@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { formatShortDateTime, truncateSummary } from "@/lib/format";
-import type { AdminTicketListItem } from "@/lib/types";
+import type { AdminTicketListItem, AuthMode } from "@/lib/types";
 import {
   AnalysisBadge,
   NotificationBadge,
@@ -12,11 +12,38 @@ import {
 export function AdminTicketTable({
   items,
   isLoading,
+  isEmptyDatabase = false,
+  mode = null,
 }: {
   items: AdminTicketListItem[];
   isLoading: boolean;
+  isEmptyDatabase?: boolean;
+  mode?: AuthMode | null;
 }) {
   if (!isLoading && items.length === 0) {
+    if (isEmptyDatabase) {
+      return (
+        <div className="editorial-card px-6 py-12 text-center">
+          <h2 className="text-base font-semibold text-ink-primary">
+            系统已就绪，当前暂无工单
+          </h2>
+          <p className="mx-auto mt-2 max-w-xl text-xs leading-relaxed text-ink-secondary">
+            沙箱订单（A1001 / A1002）与处理部门已自动预置，可前往客户门户提交首张工单以体验完整 AI 查证与分流流程。
+          </p>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <Link href="/" className="btn-primary">
+              前往客户门户提交工单
+            </Link>
+            {mode === "demo" && (
+              <Link href="/admin/compare" className="btn-secondary">
+                进入双单对照演练（A1002 vs A1001）
+              </Link>
+            )}
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="editorial-card px-6 py-14 text-center">
         <p className="text-sm font-medium text-ink-primary">暂无符合条件的工单</p>

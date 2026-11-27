@@ -20,9 +20,13 @@ _COMPLETED_REFUND_PATTERN = re.compile(
     r"|refund completed|already refunded|refund has been issued|refund has been processed)",
     re.IGNORECASE,
 )
+_CLAUSE_BOUNDARY_PATTERN = re.compile(
+    r"[。！？!?；;，,\n]|\.(?=\s|$)|但是|但|不过|然而|而是|\b(?:but|however)\b",
+    re.IGNORECASE,
+)
 _REFUND_NEGATION_PATTERN = re.compile(
-    r"(?:未|没有|并非|不是|不会|not\s+|never\s+|no\s+|"
-    r"(?:请勿|不要|禁止|严禁|切勿)(?:(?:向(?:客户|用户|您))?(?:告知|告诉|承诺|宣称)(?:客户|用户|您)?)(?:已退款或)?)\s*$",
+    r"(?:未|没有|尚未|并非|不是|不会|不能|不可|不得|切勿|请勿|不要|勿|禁止|严禁|避免|无需|无须|是否"
+    r"|\b(?:not|never|no|without|don't|do not|cannot|can't|must not|should not|avoid|whether)\b)",
     re.IGNORECASE,
 )
 _SHIPMENT_CLAIM_PATTERN = re.compile(r"(已发货|待发货)")
@@ -69,18 +73,56 @@ def extract_json_payload(raw_text: str) -> dict[str, Any]:
     return parsed
 
 
+def _diagnostic_snippet(text: str, start: int, end: int, max_len: int = 120) -> str:
+    """Collapse whitespace and extract a bounded diagnostic snippet around a match."""
+    if max_len <= 0:
+        return ""
+    collapsed_full = " ".join(text.split())
+    if len(collapsed_full) <= max_len:
+        return collapsed_full
+
+    start = max(0, min(start, len(text)))
+    end = max(start, min(end, len(text)))
+    inner_budget = max(1, max_len - 6) if max_len > 6 else max_len
+    span = end - start
+    if span >= inner_budget:
+        collapsed_match = " ".join(text[start:end].split())
+        if len(collapsed_match) <= max_len:
+            return collapsed_match
+        if max_len > 3:
+            return f"{collapsed_match[: max_len - 3]}..."
+        return collapsed_match[:max_len]
+
+    half = (inner_budget - span) // 2
+    win_start = max(0, start - half)
+    win_end = min(len(text), win_start + inner_budget)
+    win_start = max(0, win_end - inner_budget)
+
+    snippet = " ".join(text[win_start:win_end].split())
+    prefix = "..." if win_start > 0 else ""
+    suffix = "..." if win_end < len(text) else ""
+    return f"{prefix}{snippet}{suffix}"[:max_len]
+
+
 def _check_no_completed_refund_claim(text: str) -> None:
     for match in _COMPLETED_REFUND_PATTERN.finditer(text):
-        prefix = text[:match.start()]
-        if not _REFUND_NEGATION_PATTERN.search(prefix):
-            raise AnalysisOutputError("Model output claims an unsupported completed refund")
+        prefix = text[: match.start()]
+        clause_prefix = _CLAUSE_BOUNDARY_PATTERN.split(prefix)[-1]
+        if not _REFUND_NEGATION_PATTERN.search(clause_prefix):
+            snippet = _diagnostic_snippet(text, match.start(), match.end())
+            raise AnalysisOutputError(
+                f"Model output claims an unsupported completed refund: {snippet}"
+            )
 
 
 def _check_no_fabricated_shipment(text: str) -> None:
     for match in _SHIPMENT_CLAIM_PATTERN.finditer(text):
         prefix = text[max(0, match.start() - 6) : match.start()].lower()
         if not any(token in prefix for token in _MISSING_ORDER_NEGATIONS):
-            raise AnalysisOutputError("Model output claims shipment status for a non-existent order")
+            snippet = _diagnostic_snippet(text, match.start(), match.end())
+            raise AnalysisOutputError(
+                f"Model output claims shipment status for a non-existent order: {snippet}"
+            )
 
 
 def _collect_same_order_evidence(

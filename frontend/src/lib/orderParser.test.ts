@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { extractOrderCandidates } from "./orderParser.ts";
+import { extractOrderCandidates, formatPublicOrderDisplay } from "./orderParser.ts";
 
 describe("extractOrderCandidates", () => {
   it("prioritizes trimmed uppercased order_id field and deduplicates description matches in encounter order", () => {
@@ -32,5 +32,39 @@ describe("extractOrderCandidates", () => {
       "A1002 重复扣款，请核实 a1002 和 A1001 以及 A1002",
     );
     assert.deepEqual(result, ["A1002", "A1001"]);
+  });
+});
+
+describe("formatPublicOrderDisplay", () => {
+  it("returns trimmed explicit orderId when non-empty", () => {
+    assert.equal(
+      formatPublicOrderDisplay("  A1001  ", "订单 A1002 异常"),
+      "A1001",
+    );
+    assert.equal(formatPublicOrderDisplay("CUSTOM-99", null), "CUSTOM-99");
+  });
+
+  it("returns extracted label when orderId is empty and description has a single candidate", () => {
+    assert.equal(
+      formatPublicOrderDisplay(null, "请问订单 a1002 为什么重复扣款？"),
+      "已从描述识别 A1002",
+    );
+    assert.equal(
+      formatPublicOrderDisplay("   ", "A1001 发货进度咨询"),
+      "已从描述识别 A1001",
+    );
+  });
+
+  it("returns 未填写 when multiple ambiguous candidates appear in description", () => {
+    assert.equal(
+      formatPublicOrderDisplay(null, "请核对 A1001 和 A1002 两笔订单"),
+      "未填写",
+    );
+  });
+
+  it("returns 未填写 when neither orderId nor description provides a candidate", () => {
+    assert.equal(formatPublicOrderDisplay(null, "批量采购有优惠吗？"), "未填写");
+    assert.equal(formatPublicOrderDisplay(undefined, undefined), "未填写");
+    assert.equal(formatPublicOrderDisplay("", "   "), "未填写");
   });
 });

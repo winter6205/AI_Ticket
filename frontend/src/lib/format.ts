@@ -111,6 +111,8 @@ export function formatEventType(eventType: string): string {
     NOTIFICATION_FAILED: "紧急通知发送失败",
     NOTIFICATION_UNKNOWN: "紧急通知状态未知",
     NOTIFICATION_RETRIED: "人工重试通知",
+    NOTIFICATION_RETRY_REQUESTED: "人工重试通知",
+    ANALYSIS_REQUESTED: "触发重新分析",
   };
   return labels[eventType] ?? eventType;
 }
