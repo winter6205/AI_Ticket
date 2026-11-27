@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePublicConfig } from "@/lib/usePublicConfig";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -14,12 +14,20 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  X,
 } from "lucide-react";
 import { AdminKpiStrip } from "@/components/AdminKpiStrip";
 import { AdminTicketTable } from "@/components/AdminTicketTable";
 import { adminErrorMessage, isUnauthorized } from "@/lib/adminErrors";
 import { type AdminQueueTab, filterItemsByQueue } from "@/lib/adminQueue";
 import { fetchAdminTickets, fetchDepartments } from "@/lib/api";
+import {
+  createDemoSampleSteps,
+  isDemoSampleRunActive,
+  runDemoSampleIntake,
+  type DemoSampleRunResult,
+  type DemoSampleStep,
+} from "@/lib/demoSampleRunner";
 import type {
   AdminTicketFilters,
   AdminTicketKpi,
@@ -64,6 +72,10 @@ export default function AdminDashboardPage() {
   const [items, setItems] = useState<AdminTicketListItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [demoSampleSteps, setDemoSampleSteps] =
+    useState<DemoSampleStep[]>(createDemoSampleSteps);
+  const [isDemoSampleRunning, setIsDemoSampleRunning] = useState(false);
+  const [demoSampleError, setDemoSampleError] = useState<string | null>(null);
 
   const [queueTab, setQueueTab] = useState<AdminQueueTab>("all");
   const [status, setStatus] = useState("");
@@ -110,15 +122,24 @@ export default function AdminDashboardPage() {
     [pathname, router],
   );
 
-  useEffect(() => {
-    loadTickets({
+  const currentFilters = useMemo<AdminTicketFilters>(
+    () => ({
       status,
       priority,
       department_id: departmentId,
       analysis_status: analysisStatus,
       q: appliedQuery,
-    });
-  }, [status, priority, departmentId, analysisStatus, appliedQuery, loadTickets]);
+    }),
+    [status, priority, departmentId, analysisStatus, appliedQuery],
+  );
+  const currentFiltersRef = useRef(currentFilters);
+  useEffect(() => {
+    currentFiltersRef.current = currentFilters;
+  }, [currentFilters]);
+
+  useEffect(() => {
+    loadTickets(currentFilters);
+  }, [currentFilters, loadTickets]);
 
   function handleQueueTabChange(nextTab: AdminQueueTab) {
     if (nextTab === "urgent") {
@@ -154,10 +175,50 @@ export default function AdminDashboardPage() {
     setAppliedQuery("");
   }
 
+  async function handleRunDemoSamples() {
+    if (mode !== "demo" || isDemoSampleRunning || isDemoSampleRunActive()) {
+      return;
+    }
+
+    setIsDemoSampleRunning(true);
+    setDemoSampleError(null);
+    try {
+      const result = await runDemoSampleIntake({
+        onProgress: (steps) =>
+          setDemoSampleSteps(steps.map((step) => ({ ...step }))),
+      });
+      const notice = describeDemoSampleOutcome(result);
+      if (notice) {
+        setDemoSampleError(notice);
+      }
+    } catch (err) {
+      // The runner reports intake failures in its result; an unexpected throw still surfaces.
+      setDemoSampleError(
+        err instanceof Error ? err.message : "示例提交未能启动。",
+      );
+    } finally {
+      setIsDemoSampleRunning(false);
+      await loadTickets(currentFiltersRef.current);
+    }
+  }
+
   const visibleItems = useMemo(
     () => filterItemsByQueue(items, queueTab),
     [items, queueTab],
   );
+
+  function describeDemoSampleOutcome(result: DemoSampleRunResult): string | null {
+    if (result.status === "completed") {
+      return null;
+    }
+    const created = result.steps.flatMap((step) =>
+      step.status === "succeeded" && step.ticketNo ? [step.ticketNo] : [],
+    );
+    // EXIT: A partial run keeps its real error; already-created tickets stay named.
+    return created.length > 0
+      ? `${result.error} 已创建：${created.join("、")}`
+      : result.error;
+  }
 
   const hasActiveFilters = Boolean(
     status ||
@@ -204,15 +265,7 @@ export default function AdminDashboardPage() {
           )}
           <button
             type="button"
-            onClick={() =>
-              loadTickets({
-                status,
-                priority,
-                department_id: departmentId,
-                analysis_status: analysisStatus,
-                q: appliedQuery,
-              })
-            }
+            onClick={() => loadTickets(currentFilters)}
             disabled={isLoading}
             className="btn-secondary"
           >
@@ -367,11 +420,41 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
+      {demoSampleError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-xl border border-[#EED0CB] bg-[#FBF0EE] px-4 py-3 text-sm text-[#9B3B33]"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">真实模型示例提交未完成</p>
+            <p className="mt-1 text-xs leading-relaxed">{demoSampleError}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDemoSampleError(null)}
+            aria-label="关闭示例提交提示"
+            className="rounded-md p-1 text-[#9B3B33] transition-colors hover:bg-[#F3DCD8]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       <AdminTicketTable
         items={visibleItems}
         isLoading={isLoading}
         isEmptyDatabase={isEmptyDatabase}
         mode={mode}
+        demoSampleIntake={
+          mode === "demo"
+            ? {
+                steps: demoSampleSteps,
+                isRunning: isDemoSampleRunning,
+                onRun: handleRunDemoSamples,
+              }
+            : null
+        }
       />
     </div>
   );

@@ -7,6 +7,7 @@ Upgrade the customer portal and operator workbench of AI Ticket from raw audit-o
 - **Phase 1 (P0 — Pure Frontend UX & Causal Decision Flow):** Introduce guided customer intake, customer lookup progress tracking, an operator task-queue view, a reusable 5-step AI triage status pipeline (covering normal and failure/fallback paths), streamlined operator reply handoff, an auto-loaded demo Feishu alert card, and a unified collapsible technical trace drawer that eliminates duplicate evidence rendering.
 - **Phase 2 (P1 — Real-Time SSE Observability & Demo Fault Controls):** Add an additive server-sent events (SSE) streaming reanalysis endpoint so operators observe live LangGraph node execution and tool lookups step by step, plus a strictly demo-scoped notification simulator fault-mode control (`ok` / `fail` / `timeout`).
 - **Phase 3 (P2 — Release Documentation & Media Closeout):** Refresh `README.md` and regenerate product walkthrough media against the updated UI and live status flow.
+- **Phase 4 (P3 — Post-Release Demo Usability & Packaging Polish):** Surface single-click inline `ok` / `fail` / `timeout` toggles on the demo fault-drill bar, add a user-triggered demo-only live sample intake action in the empty `/admin` state (invoking the real `POST /api/public/tickets` pipeline with zero static ticket seeding), and add a deterministic release-packaging preflight check for frozen lockfiles and clean archive hygiene.
 
 The target users are anonymous external customers submitting or tracking support tickets and internal support operators triaging, verifying, replying to, and escalating tickets. Existing backend invariants, public DTO isolation, and deterministic test suites remain intact throughout.
 
@@ -33,6 +34,7 @@ The target users are anonymous external customers submitting or tracking support
 - **Choice:** Keep existing synchronous `POST /api/admin/tickets/{ticket_no}/reanalyze` unchanged and introduce an additive SSE streaming endpoint (`POST /api/admin/tickets/{ticket_no}/reanalyze/stream`) in Phase 2 (P1). — **Rationale:** Preserves 100% backward compatibility with all existing API contracts, acceptance runners, and tests while enabling live operator observation of node-by-node AI execution. — **Authority:** Confirmed by project owner.
 - **Choice:** Amend the demo receiver boundary from `docs/specs/product-walkthrough.md` in Phase 2 (P1) to permit demo-only switching of the local `feishu-mock` delivery mode (`ok` / `fail` / `timeout`) through a fixed-upstream server-side route, strictly returning `404` in `enterprise` mode, showing a persistent UI indicator whenever mode is non-`ok`, and keeping the isolated acceptance Compose project untouched. — **Rationale:** Enables self-contained browser verification of `FAILED` retry and `UNKNOWN` manual-reconciliation flows without terminal commands while preserving enterprise security boundaries and ADR-008 acceptance isolation. — **Authority:** Explicitly approved by project owner (persisted as ADR-009).
 - **Choice:** Defer `README.md` rewrite and replacement demo video production to Phase 3 (P2). — **Rationale:** Prior demo media reflects the pre-redesign UI; release materials should be generated once after P0 and P1 land. — **Authority:** Confirmed by project owner.
+- **Choice:** In Phase 4 (P3), upgrade `DemoFaultDrillBar` to inline single-click `ok` / `fail` / `timeout` toggles, add an explicit user-triggered demo-only live sample intake button in empty `/admin` invoking `POST /api/public/tickets` (zero static ticket seeding), and add a frozen-lockfile release preflight script (`scripts/check_release_bundle.py`). — **Rationale:** Removes cold-start demo friction and guards reproducible Docker builds without compromising acceptance cleanliness or real-model invariants. — **Authority:** Confirmed by project owner (persisted as ADR-009 amendment and ADR-010).
 
 ### Persist List (Pending Domain Modeling Flush)
 
@@ -51,6 +53,10 @@ The target users are anonymous external customers submitting or tracking support
     - Add a demo-only server-side proxy route for inspecting and toggling the fixed internal `feishu-mock` delivery mode (`ok` / `fail` / `timeout`), strictly returning `404` when `AUTH_MODE=enterprise`, paired with a collapsible fault-drill control and persistent non-`ok` warning banner in the admin UI.
   - **Phase 3 (P2):**
     - Finalize `README.md` in product and technical architecture language and regenerate walkthrough demo media from the updated stack.
+  - **Phase 4 (P3):**
+    - Upgrade `DemoFaultDrillBar` in `demo` mode to display directly clickable inline `ok` / `fail` / `timeout` toggles in the header row while keeping explanatory notes collapsible and retaining the persistent non-`ok` warning banner.
+    - Add a user-triggered, demo-only live sample intake action inside the empty `/admin` guidance card that sequentially submits `A1002` and `A1001` through the real `POST /api/public/tickets` endpoint with fresh `submission_id` values (strictly hidden in `enterprise` mode; never auto-executed on mount).
+    - Add a deterministic release-packaging preflight script (`scripts/check_release_bundle.py`) with unit tests verifying tracked frozen lockfiles, `.env.example` baseline keys, and clean archive exclusions.
 - **Confirms with human:**
   - Transition gate from Phase 1 (P0) completion to Phase 2 (P1) planning/implementation.
   - Transition gate from Phase 2 (P1) completion to Phase 3 (P2) release closeout.
@@ -66,6 +72,7 @@ The target users are anonymous external customers submitting or tracking support
 | **Phase 1 (P0)** | `frontend/` only (customer portal, admin list, admin detail, shared 5-step pipeline builder/component, Feishu alert panel, unified trace drawer, compare page) | Zero backend changes; `PublicTicketView` isolation untouched; enterprise mode hides demo quick-fill bar, demo receipt admin jump, `/admin/compare`, and simulated Feishu receiver inbox; failed later reanalysis continues attributing retained facts to the last applied successful run (`effectiveRun`). |
 | **Phase 2 (P1)** | `backend/` (`TicketEngine` progress callback hook, `AnalyzerSeam` node event emission, additive SSE route), `frontend/` (SSE consumer + non-buffered proxy verification, demo-only simulator mode route + UI drill toggle), `docs/specs/product-walkthrough.md` boundary note | Existing sync `reanalyze` route and all 111 backend tests remain green; `TicketEngine` retains single active-analysis lock (409 on concurrent run), `max_retries=0`, and short SQLite write transactions; simulator mode endpoint enforces `AUTH_MODE !== 'enterprise'` (404) and fixed internal upstream URL. |
 | **Phase 3 (P2)** | Root `README.md`, `local-only/promo/` regenerated media, final status update | Documentation uses strictly product/engineering terminology; media reflects live P0+P1 behavior. |
+| **Phase 4 (P3)** | `frontend/` (`DemoFaultDrillBar`, empty-state live sample runner), `scripts/` (`check_release_bundle.py` + tests), `docs/` | Zero backend/schema changes; zero static ticket seeding; real `POST /api/public/tickets` execution only on explicit operator click in `demo` mode; `enterprise` omits all demo controls; frozen lockfiles enforced. |
 
 ## Success Criteria
 
@@ -87,6 +94,12 @@ The target users are anonymous external customers submitting or tracking support
 ### Phase 3 (P2)
 
 - **P2-1 (README & media alignment):** `README.md` reflects the updated workflow, architecture, and Compose structure with accurate quickstart and documentation links; new demo media reflects the live P0+P1 interface.
+
+### Phase 4 (P3)
+
+- **P3-1 (Inline demo fault controls):** In `demo` mode, `DemoFaultDrillBar` exposes directly clickable `ok` / `fail` / `timeout` toggles in its compact header row without requiring an expand click, keeps explanatory notes collapsible, retains the persistent non-`ok` banner, and remains completely absent in `enterprise` mode (ADR-009 amendment).
+- **P3-2 (Demo-only live sample intake):** When `/admin` has zero tickets (`kpi.total === 0 && !hasActiveFilters`) and `mode === "demo"`, an explicit user-triggered button submits `A1002` and `A1001` sequentially via the real `POST /api/public/tickets` endpoint with fresh `submission_id` values, displays step progress/errors honestly, refreshes `/admin` on completion, never auto-runs on load, and is absent in `enterprise` mode (ADR-010).
+- **P3-3 (Release-bundle preflight):** `python3 scripts/check_release_bundle.py` verifies tracked frozen lockfiles (`backend/uv.lock`, `feishu-mock/uv.lock`, `frontend/pnpm-lock.yaml`), `.env.example` required baseline keys, and excluded secret/local artifacts, backed by `scripts/test_check_release_bundle.py` under `python3 -m unittest discover -s scripts -v` (ADR-010).
 
 ## Open Questions
 

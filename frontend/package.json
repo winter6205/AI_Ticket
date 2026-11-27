@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/lib/orderParser.test.ts src/lib/format.test.ts src/lib/navigation.test.ts src/lib/walkthrough.test.ts src/lib/receiver.test.ts src/lib/adminQueue.test.ts src/lib/triagePipeline.test.ts src/lib/sseStream.test.ts"
+    "test": "node --test src/lib/orderParser.test.ts src/lib/format.test.ts src/lib/navigation.test.ts src/lib/walkthrough.test.ts src/lib/receiver.test.ts src/lib/adminQueue.test.ts src/lib/triagePipeline.test.ts src/lib/sseStream.test.ts src/lib/demoSampleRunner.test.ts"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",

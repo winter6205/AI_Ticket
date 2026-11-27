@@ -3,6 +3,7 @@ import {
   SseParser,
   type ReanalysisSseEvent,
 } from "./sseStream";
+import { AMBIGUOUS_TRANSPORT_ERROR_NAME } from "./types";
 import type {
   AdminTicketDetail,
   AdminTicketFilters,
@@ -38,7 +39,7 @@ export class AmbiguousTransportError extends Error {
 
   constructor(message: string, status?: number) {
     super(message);
-    this.name = "AmbiguousTransportError";
+    this.name = AMBIGUOUS_TRANSPORT_ERROR_NAME;
     this.status = status;
   }
 }

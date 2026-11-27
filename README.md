@@ -66,12 +66,13 @@ Run each command from the directory listed.
 | --- | --- | --- |
 | `backend/` | `uv run --python 3.12 pytest -v` | 124 passed |
 | `feishu-mock/` | `uv run --python 3.12 pytest -v` | 17 passed |
-| `frontend/` | `pnpm test && pnpm typecheck && pnpm build` | 54 passed, type check and standalone build passed |
-| Repository root | `python3 -m unittest discover -s scripts -v` | 16 passed |
+| `frontend/` | `pnpm test && pnpm typecheck && pnpm build` | 61 passed, type check and standalone build passed |
+| Repository root | `python3 -m unittest discover -s scripts -v` | 27 passed |
+| Repository root | `python3 scripts/check_release_bundle.py` | 8 checks passed |
 
 ## Engineering summary
 
-Development used Codex for implementation and review, Serena for code navigation, and Playwright for browser verification and capture. Release improvements cover clause-scoped refund claim validation, sanitized model diagnostics, incremental SSE through the standalone Next.js proxy, and processing that persists results after browser disconnects. See the [engineering issue log](docs/logs/engineering-issues.md) and [project status](docs/status.md).
+Total actual development time was approximately 6 hours. Development used Codex for implementation and review, Serena for code navigation, and Playwright for browser verification and capture. Release improvements cover clause-scoped refund claim validation, sanitized model diagnostics, incremental SSE through the standalone Next.js proxy, and processing that persists results after browser disconnects. See the [engineering issue log](docs/logs/engineering-issues.md) and [project status](docs/status.md).
 
 Open verification items include a live host Ollama run and live OIDC and SMTP integration for the optional enterprise pilot.
 

@@ -73,3 +73,27 @@ the commands and results.
 
 - Install pinned `uv` inside `python:3.12-slim` via `pip install --no-cache-dir uv==<version>` rather than `COPY --from=ghcr.io/astral-sh/uv:...` to avoid GitHub Container Registry pull failures (`backend/Dockerfile`, `feishu-mock/Dockerfile`).
 - Set `PHOENIX_ENABLE_AUTH=false` on the loopback-bound `phoenix` Compose service when running local unauthenticated OTLP ingestion (`docker-compose.yml`).
+
+## Release Packaging
+
+Run the read-only preflight before exporting a delivery archive:
+
+```bash
+python3 scripts/check_release_bundle.py
+```
+
+It checks that `backend/uv.lock`, `feishu-mock/uv.lock`, and `frontend/pnpm-lock.yaml`
+exist and are tracked, that `.env.example` keeps the baseline model and Feishu keys with
+an empty `MODEL_API_KEY`, and that `.env` variants, `local-only/`, and `.playwright-cli/`
+are not tracked while `frontend/tsconfig.tsbuildinfo` has no dirty or untracked status entry.
+Every check prints `PASS` or `FAIL`; any failure exits non-zero.
+
+Package committed content only, from the repository root on a clean working tree:
+
+```bash
+git archive --format=zip --output=/tmp/ai-ticket-release.zip HEAD
+```
+
+The preflight must pass first. Untracked local files such as `.env` are never included in
+the archive, while tracked `.env`, `local-only/`, and `.playwright-cli/` entries fail the
+preflight.

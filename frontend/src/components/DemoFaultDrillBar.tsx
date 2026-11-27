@@ -85,7 +85,8 @@ function modeBadge(mode: SimulatorMode | null, isUnavailable: boolean, isLoading
 }
 
 /**
- * Demo-only admin toolbar for inspecting and switching the internal Feishu simulator mode.
+ * Demo-only admin toolbar for switching the internal Feishu simulator mode inline.
+ * Mode explanations stay collapsible; non-ok states keep a persistent reset banner.
  */
 export function DemoFaultDrillBar() {
   const { session, isLoading: isSessionLoading } = useAuthSession();
@@ -276,32 +277,66 @@ export function DemoFaultDrillBar() {
 
       <div className="rounded-xl border border-hairline bg-stonewash/70 shadow-card">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-          <button
-            type="button"
-            onClick={() => setIsExpanded((prev) => !prev)}
-            aria-expanded={isExpanded}
-            aria-controls="demo-fault-drill-panel"
-            className="inline-flex flex-wrap items-center gap-2 text-left text-xs font-medium text-ink-primary transition-colors hover:text-celadon"
-          >
+          <div className="flex flex-wrap items-center gap-2">
             <span className="flex h-6 w-6 items-center justify-center rounded-md border border-hairline bg-white text-celadon">
               <SlidersHorizontal className="h-3.5 w-3.5" />
             </span>
-            <span>演练控制：飞书仿真网关</span>
+            <span className="text-xs font-medium text-ink-primary">
+              演练控制：飞书仿真网关
+            </span>
             <span
               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${badge.className}`}
             >
               {activeMode === "ok" && <CheckCircle2 className="h-3 w-3" />}
               {badge.label}
             </span>
-            <span className="inline-flex items-center gap-0.5 text-[11px] text-ink-muted">
-              <span>{isExpanded ? "收起" : "展开设置"}</span>
+
+            <div
+              role="group"
+              aria-label="飞书仿真网关模式切换"
+              className="inline-flex items-center gap-0.5 rounded-lg border border-hairline bg-white p-0.5"
+            >
+              {MODE_OPTIONS.map((option) => {
+                const isSelected = activeMode === option.value;
+                const isPending = isUpdating && pendingMode === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    disabled={isUpdating}
+                    onClick={() => void switchMode(option.value)}
+                    aria-pressed={isSelected}
+                    title={option.title}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-55 ${
+                      isSelected
+                        ? option.activeClass
+                        : "border-transparent bg-transparent text-ink-secondary hover:bg-porcelain hover:text-ink-primary"
+                    }`}
+                  >
+                    <span>{option.value}</span>
+                    {isPending && (
+                      <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsExpanded((prev) => !prev)}
+              aria-expanded={isExpanded}
+              aria-controls="demo-fault-drill-panel"
+              className="inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 text-[11px] text-ink-muted transition-colors hover:text-ink-primary"
+            >
+              <span>{isExpanded ? "收起说明" : "说明"}</span>
               {isExpanded ? (
                 <ChevronUp className="h-3.5 w-3.5" />
               ) : (
                 <ChevronDown className="h-3.5 w-3.5" />
               )}
-            </span>
-          </button>
+            </button>
+          </div>
 
           <button
             type="button"
@@ -339,37 +374,27 @@ export function DemoFaultDrillBar() {
         {isExpanded && (
           <div
             id="demo-fault-drill-panel"
-            className="border-t border-hairline bg-white/85 px-4 py-3.5 rounded-b-xl"
+            className="rounded-b-xl border-t border-hairline bg-white/85 px-4 py-3.5"
           >
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              {MODE_OPTIONS.map((option) => {
-                const isSelected = activeMode === option.value;
-                const isPending = isUpdating && pendingMode === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    disabled={isUpdating}
-                    onClick={() => void switchMode(option.value)}
-                    aria-pressed={isSelected}
-                    className={`flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors disabled:opacity-60 ${
-                      isSelected
-                        ? option.activeClass
-                        : "border-hairline bg-porcelain/70 text-ink-primary hover:border-celadon-ring hover:bg-stonewash/50"
-                    }`}
-                  >
-                    <div className="flex w-full items-center justify-between gap-2 text-xs font-semibold">
-                      <span>{option.title}</span>
-                      {isPending && (
-                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                      )}
-                    </div>
-                    <p className="text-[11px] leading-relaxed text-ink-secondary">
-                      {option.description}
-                    </p>
-                  </button>
-                );
-              })}
+              {MODE_OPTIONS.map((option) => (
+                <div
+                  key={option.value}
+                  className="rounded-lg border border-hairline bg-porcelain/70 p-3"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs font-semibold text-ink-primary">
+                    <span>{option.title}</span>
+                    {activeMode === option.value && (
+                      <span className="shrink-0 rounded-full border border-hairline bg-white px-2 py-0.5 text-[11px] font-medium text-ink-secondary">
+                        当前
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-ink-secondary">
+                    {option.description}
+                  </p>
+                </div>
+              ))}
             </div>
             <p className="mt-2.5 text-[11px] text-ink-muted">
               仅用于当前 Demo 环境中的飞书仿真网关演练（切换仅影响当前仿真进程，企业模式自动隐藏且不影响独立验收环境）。

@@ -25,6 +25,6 @@ Read the [root guidance](../AGENTS.md) and [MVP delivery specification](../docs/
 
 ## Validation Commands
 
-- Unit tests: `pnpm test` (runs `node --test src/lib/orderParser.test.ts`)
+- Unit tests: `pnpm test` (runs the `node --test` file allowlist in `package.json`, covering the pure `src/lib/` helpers)
 - Type check: `pnpm typecheck` (`tsc --noEmit`)
 - Production build: `pnpm build` (`next build`)

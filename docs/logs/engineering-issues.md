@@ -125,3 +125,67 @@ Added unit tests in `frontend/src/lib/orderParser.test.ts`; `pnpm test` (`54 pas
 2. **In-memory notification simulator state:** `feishu-mock` holds both its delivery `mode` (`ok`/`fail`/`timeout`) and `/messages` inbox in memory. Restarting `feishu-mock` resets `mode` to `ok` and clears `/messages` (ticket, analysis, tool call, and notification attempt records remain persisted in SQLite `ticket_data`).
 3. **Host Ollama compatibility (open gap):** OpenAI-compatible `MODEL_BASE_URL` configuration and `host.docker.internal` container mapping are in place, and live end-to-end runs are verified against DeepSeek (`deepseek-flash`). Live tool-calling compatibility against a local host Ollama instance (`http://host.docker.internal:11434/v1`) remains unverified.
 4. **Notification timeout configuration:** `NOTIFICATION_DEADLINE_SECONDS` defaults to `6.0` seconds (hard-capped at `<= 10.0` in `backend/app/config.py`) to keep outbound webhook attempts strictly within the 10-second SLA while leaving gateway margin.
+
+---
+
+## ENG-007: Demo Fault-Drill Control Discoverability Under Default-Collapsed State
+
+- **Date:** 2026-11-28
+- **Severity:** Low (UI / Discoverability)
+- **Area:** `frontend/src/components/DemoFaultDrillBar.tsx`, `docs/specs/interactive-triage-workbench.md`
+- **Status:** Resolved
+
+### Symptom
+`DemoFaultDrillBar` initializes with `isExpanded = false`, hiding the `ok` / `fail` / `timeout` simulator mode toggle buttons behind a secondary expand control. Operators opening `/admin` for the first time can overlook the browser-accessible fault-injection workflow unless they manually expand the header bar.
+
+### Root Cause
+Phase 2 (`P1-3`) prioritized vertical chrome compactness by collapsing the mode selector by default, trading off immediate single-click discoverability in `demo` mode.
+
+### Resolution
+`DemoFaultDrillBar` now renders inline `ok` / `fail` / `timeout` segmented buttons in the compact header row with `aria-pressed`, disabled-while-updating, and per-mode spinner feedback. The former switch cards became static explanatory notes behind a default-collapsed 「说明」 toggle (ADR-009 amendment). The persistent non-`ok` warning banner, one-click reset, `503` recovery semantics (GET clears the known mode; POST preserves it), and the `AUTH_MODE=enterprise` omission with zero `/receiver/mode` requests are unchanged.
+
+### Verification
+`pnpm test` (61 passed), `pnpm typecheck`, and `pnpm build` exited `0`. Live demo-mode browser verification on an isolated Compose stack confirmed inline switching to `fail` / `timeout`, the persistent banner with one-click reset, and error/retry recovery while `feishu-mock` was stopped; during a stalled switch all three inline buttons were disabled with one pending spinner while the prior `ok` selection stayed pressed. An enterprise-mocked page issued zero `/receiver/mode` requests (Playwright trace), while a demo reload issued one.
+
+---
+
+## ENG-008: Cold-Start Empty Admin Queue vs. Clean Acceptance Database Invariant
+
+- **Date:** 2026-11-28
+- **Severity:** Low (UX / Demo Ergonomics)
+- **Area:** `frontend/src/components/AdminTicketTable.tsx`, `frontend/src/app/admin/page.tsx`
+- **Status:** Resolved
+
+### Symptom
+On a fresh SQLite volume (`docker compose down -v && docker compose up`), `/admin` starts with zero tickets by design so acceptance ticket totals and `feishu-mock` `/messages` counts remain clean. Although `ENG-004` added an empty-database guidance card with links to `/` and `/admin/compare`, operators landing directly on `/admin` still need multiple page transitions before inspecting a live 5-step triage pipeline.
+
+### Root Cause
+Pre-seeding static tickets in SQLite violates the live-model analysis invariant (every ticket classification, tool trace, and notification outcome must originate from the configured OpenAI-compatible model and tool-calling loop, never static fixture rows).
+
+### Resolution
+The zero-ticket guidance card now offers an explicit 「运行 2 条真实模型示例（A1002 + A1001）」 action when `mode === "demo"`. It sequentially submits both sandbox scenarios through the real `POST /api/public/tickets` endpoint with a fresh `submission_id` per sample, shows live per-step progress, stops at the first failure with the real error detail, and always refreshes the list and KPIs afterward. Concurrent clicks are rejected, nothing runs on page load, and the control is absent in `enterprise` mode (ADR-010).
+
+### Verification
+`pnpm test` (7 new `demoSampleRunner` tests, 61 total), `pnpm typecheck`, and `pnpm build` exited `0`. A live clean-volume run produced `TKT-20261127-0001` (A1002, 高, 售后组, one `SENT` simulator alert) and `TKT-20261127-0002` (A1001, 中, 售后组, no alert) from real model calls (5049 tokens). A mocked `500` response surfaced the upstream detail, left A1001 pending, and kept the database at zero tickets; an ambiguous `502` transport outcome is reported as unconfirmed with a do-not-resubmit warning, and the page alert is dismissible. An enterprise-mocked empty `/admin` showed only the `/` link — no sample trigger, no `/admin/compare` link — and the page issued no intake request before the explicit click.
+
+---
+
+## ENG-009: Frozen-Lockfile Packaging Dependency and Release Metadata Completeness
+
+- **Date:** 2026-11-28
+- **Severity:** Medium (Release Engineering / Build Reproducibility)
+- **Area:** `backend/Dockerfile`, `feishu-mock/Dockerfile`, `frontend/Dockerfile`, `README.md`, `.env.example`
+- **Status:** Resolved
+
+### Symptom
+1. Service Dockerfiles enforce deterministic frozen installs (`uv sync --frozen` in `backend` and `feishu-mock`, `pnpm install --frozen-lockfile` in `frontend`). While `backend/uv.lock`, `feishu-mock/uv.lock`, and `frontend/pnpm-lock.yaml` are tracked on `main`, ad-hoc source exports or external workspace imports that strip lockfiles fail during `docker compose up --build`.
+2. Root `README.md` omitted confirmed total development time, and `.env.example` lacked an explicit note to update `MODEL_NAME` alongside `MODEL_BASE_URL` when switching providers or host Ollama.
+
+### Root Cause
+No automated pre-package verification step validated required lockfiles, `.env.example` template keys, and excluded local/runtime artifacts prior to creating a delivery archive; release-closeout documentation left development time pending owner confirmation.
+
+### Resolution
+Recorded confirmed development time (6 hours) in `README.md` and added provider/Ollama `MODEL_NAME` alignment guidance in `.env.example`. Added the read-only `scripts/check_release_bundle.py` preflight: it requires the three frozen lockfiles to exist and be tracked, enforces the `.env.example` baseline keys with an empty `MODEL_API_KEY`, refuses tracked `.env` variants plus `local-only/` / `.playwright-cli/` artifacts, and fails on a dirty or untracked `frontend/tsconfig.tsbuildinfo`. Per-check `PASS`/`FAIL` lines make any failure actionable, and `docs/development.md` documents the preflight plus the clean `git archive` packaging command (ADR-010).
+
+### Verification
+`python3 scripts/check_release_bundle.py` reported all 8 checks passing with exit `0`. `python3 -m unittest discover -s scripts -v` ran 27 tests (`OK`), including 11 fixture-repository cases for missing/untracked lockfiles, missing or populated `.env.example` values, tracked secret/local artifacts, a dirty build-info file, and non-Git directories. The documented `git archive` command only packages committed content.

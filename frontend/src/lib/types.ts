@@ -7,6 +7,9 @@ export type OrderSource = "NONE" | "FIELD" | "BODY" | "CONFIRMED" | "AMBIGUOUS";
 export type AuthMode = "demo" | "enterprise";
 export type StaffRole = "operator" | "customer";
 
+/** Shared error-name marker so callers can classify ambiguous intake outcomes. */
+export const AMBIGUOUS_TRANSPORT_ERROR_NAME = "AmbiguousTransportError";
+
 export interface AuthSession {
   auth_mode: AuthMode;
   authenticated: boolean;

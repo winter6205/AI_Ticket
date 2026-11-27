@@ -425,3 +425,17 @@ Decision.
 
 Consequences. Operators gain real-time visibility into AI tool calls, validation, routing, and notification outcomes without breaking existing clients, tests, or ADR-004 simplicity. Demo fault drills are self-contained inside the browser while enterprise deployments retain strict read/auth isolation and automated acceptance runs remain isolated under ADR-008. Because the demo simulator mode is process-global within the default Compose stack, concurrent demo browser sessions share that simulator state; the persistent non-`ok` banner mitigates accidental carry-over.
 
+Amendment (2026-11-28). In `AUTH_MODE=demo`, surface inline single-click `ok` / `fail` / `timeout` toggles directly in the compact fault-drill header bar instead of hiding them behind a collapsed toggle. Explanatory mode notes may remain collapsible, while the persistent non-`ok` warning banner, `AUTH_MODE=enterprise` omission/`404` boundary, and ADR-008 isolation remain unchanged.
+
+## ADR-010 \| Cold-Start Demo Warmup via Real Intake Pipeline and Frozen-Lockfile Packaging Preflight
+
+Status: Accepted (2026-11-28)
+
+Context. A fresh SQLite volume initializes with sandbox orders (`A1001`, `A1002`) and three departments, but zero tickets. Pre-seeding static tickets in SQLite violates the live-model triage invariant and contaminates acceptance counts (`tickets`, `analysis_runs`, and `feishu-mock` `/messages`), whereas an empty `/admin` queue slows first-time interactive walkthroughs. Separately, all three service Dockerfiles enforce frozen dependency installs (`uv sync --frozen`, `pnpm install --frozen-lockfile`), so ad-hoc source exports that drop lockfiles break `docker compose up --build`.
+
+Decision.
+1. Keep fresh SQLite startup strictly free of pre-seeded static tickets. In `AUTH_MODE=demo` only, allow the `/admin` empty-database guidance card to expose an explicit, user-triggered live sample intake action that submits sandbox scenarios (`A1002` duplicate charge and `A1001` single charge) through the real `POST /api/public/tickets` endpoint using fresh `submission_id` values. Every resulting ticket, tool trace, validation decision, and Feishu notification is produced by the live configured model and `TicketEngine` with zero hardcoded AI outputs, zero backend shortcuts, and zero auto-execution on page load. Omit the control completely in `AUTH_MODE=enterprise`.
+2. Preserve frozen lockfile enforcement in `backend/Dockerfile`, `feishu-mock/Dockerfile`, and `frontend/Dockerfile`. Guard release packaging with a deterministic preflight script that verifies required tracked lockfiles (`backend/uv.lock`, `feishu-mock/uv.lock`, `frontend/pnpm-lock.yaml`), `.env.example` keys, exclusion of tracked secret/local artifacts (`.env` variants, `local-only/`, `.playwright-cli/`), and a clean working-tree state for `frontend/tsconfig.tsbuildinfo` before exporting an archive.
+
+Consequences. Acceptance runs and clean-volume deployments retain deterministic zero-ticket startup and reproducible builds. Demo operators landing on `/admin` can populate real comparative tickets in one click without leaving the workbench, accepting real LLM latency and token usage only when explicitly requested.
+

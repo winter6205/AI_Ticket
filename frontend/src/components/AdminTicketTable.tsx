@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Loader2, Sparkles } from "lucide-react";
+import type { DemoSampleStep } from "@/lib/demoSampleRunner";
 import { formatShortDateTime, truncateSummary } from "@/lib/format";
 import type { AdminTicketListItem, AuthMode } from "@/lib/types";
 import {
@@ -9,16 +10,24 @@ import {
   StatusBadge,
 } from "./Badges";
 
+export interface DemoSampleIntakeControls {
+  steps: readonly DemoSampleStep[];
+  isRunning: boolean;
+  onRun: () => void;
+}
+
 export function AdminTicketTable({
   items,
   isLoading,
   isEmptyDatabase = false,
   mode = null,
+  demoSampleIntake = null,
 }: {
   items: AdminTicketListItem[];
   isLoading: boolean;
   isEmptyDatabase?: boolean;
   mode?: AuthMode | null;
+  demoSampleIntake?: DemoSampleIntakeControls | null;
 }) {
   if (!isLoading && items.length === 0) {
     if (isEmptyDatabase) {
@@ -40,6 +49,47 @@ export function AdminTicketTable({
               </Link>
             )}
           </div>
+
+          {mode === "demo" && demoSampleIntake && (
+            <div className="mt-6 rounded-xl border border-dashed border-celadon-ring bg-celadon-wash/30 px-4 py-4 text-left">
+              <p className="flex items-center gap-1.5 text-sm font-medium text-ink-primary">
+                <Sparkles className="h-4 w-4 text-celadon" aria-hidden="true" />
+                <span>一键生成 2 张真实模型示例工单</span>
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                按顺序向真实受理接口提交订单 A1002（重复扣款）与 A1001（单笔扣款），会实际调用模型并产生通知记录。
+              </p>
+              <button
+                type="button"
+                onClick={demoSampleIntake.onRun}
+                disabled={demoSampleIntake.isRunning}
+                aria-busy={demoSampleIntake.isRunning}
+                className="btn-primary mt-3"
+              >
+                {demoSampleIntake.isRunning ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="h-4 w-4" />
+                )}
+                <span>运行 2 条真实模型示例（A1002 + A1001）</span>
+              </button>
+              <ul
+                aria-live="polite"
+                className="mt-3 space-y-1 text-xs leading-relaxed"
+              >
+                {demoSampleIntake.steps.map((step) => (
+                  <li key={step.key} className="flex flex-wrap items-baseline gap-2">
+                    <span className="font-mono font-semibold text-ink-primary tabular-nums">
+                      {step.key}
+                    </span>
+                    <span className={DEMO_STEP_STATUS_META[step.status].className}>
+                      {DEMO_STEP_STATUS_META[step.status].text(step)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       );
     }
@@ -156,3 +206,20 @@ export function AdminTicketTable({
     </div>
   );
 }
+
+const DEMO_STEP_STATUS_META: Record<
+  DemoSampleStep["status"],
+  { className: string; text: (step: DemoSampleStep) => string }
+> = {
+  pending: { className: "text-ink-muted", text: () => "等待" },
+  running: { className: "text-celadon", text: () => "提交中" },
+  succeeded: {
+    className: "text-[#3B6757]",
+    text: (step) =>
+      step.ticketNo ? `已完成 #${step.ticketNo}` : "已完成（未返回工单号）",
+  },
+  failed: {
+    className: "text-[#9B3B33]",
+    text: (step) => (step.error ? `失败：${step.error}` : "失败（未返回错误详情）"),
+  },
+};
