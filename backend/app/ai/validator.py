@@ -20,7 +20,11 @@ _COMPLETED_REFUND_PATTERN = re.compile(
     r"|refund completed|already refunded|refund has been issued|refund has been processed)",
     re.IGNORECASE,
 )
-_NEGATION_PREFIXES = ("未", "没", "并非", "不是", "不会", "禁止", "严禁", "切勿", "not ", "never ", "no ")
+_REFUND_NEGATION_PATTERN = re.compile(
+    r"(?:未|没有|并非|不是|不会|not\s+|never\s+|no\s+|"
+    r"(?:请勿|不要|禁止|严禁|切勿)(?:(?:向(?:客户|用户|您))?(?:告知|告诉|承诺|宣称)(?:客户|用户|您)?)(?:已退款或)?)\s*$",
+    re.IGNORECASE,
+)
 _SHIPMENT_CLAIM_PATTERN = re.compile(r"(已发货|待发货)")
 _MISSING_ORDER_NEGATIONS = ("未", "没", "并非", "不是", "不存在", "无", "cannot ", "not ")
 
@@ -67,8 +71,8 @@ def extract_json_payload(raw_text: str) -> dict[str, Any]:
 
 def _check_no_completed_refund_claim(text: str) -> None:
     for match in _COMPLETED_REFUND_PATTERN.finditer(text):
-        prefix = text[max(0, match.start() - 8) : match.start()].lower()
-        if not any(token in prefix for token in _NEGATION_PREFIXES):
+        prefix = text[:match.start()]
+        if not _REFUND_NEGATION_PATTERN.search(prefix):
             raise AnalysisOutputError("Model output claims an unsupported completed refund")
 
 

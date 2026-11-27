@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { usePublicConfig } from "@/lib/usePublicConfig";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, RefreshCw, RotateCcw, Search } from "lucide-react";
@@ -15,6 +17,9 @@ import type {
 } from "@/lib/types";
 
 export default function AdminDashboardPage() {
+  const mode = usePublicConfig();
+  const [recent, setRecent] = useState("");
+  useEffect(() => setRecent(sessionStorage.getItem("recentTicketNo") || ""), []);
   const router = useRouter();
   const pathname = usePathname();
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -129,6 +134,8 @@ export default function AdminDashboardPage() {
         </button>
       </div>
 
+      {recent && <p>本标签页最近提交：<Link className="text-celadon underline" href={`/admin/tickets/${encodeURIComponent(recent)}`}>{recent}</Link></p>}
+      {mode === "demo" && <Link className="btn-secondary" href="/admin/compare">对比两张订单</Link>}
       <AdminKpiStrip kpi={kpi} />
 
       <section aria-label="工单筛选栏" className="editorial-card p-4 sm:p-5">

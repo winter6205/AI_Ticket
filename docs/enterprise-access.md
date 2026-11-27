@@ -3,7 +3,7 @@
 The enterprise profile adds staff OIDC sign-in, role enforcement, and customer mailbox
 verification to the existing anonymous ticket flow. The default demo profile is unchanged.
 The [MVP specification](specs/mvp.md) remains the product contract; architecture decisions
-are recorded in the [ADRs](architecture/AI_Ticket_System_ADRs_v1.1.docx).
+are recorded in the [ADRs](architecture/AI_Ticket_System_ADRs_v1.1.md).
 
 ## Profiles and Storage
 

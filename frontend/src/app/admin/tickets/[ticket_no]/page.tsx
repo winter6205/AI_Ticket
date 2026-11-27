@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { WalkthroughEvidence } from "@/components/WalkthroughEvidence";
+import { usePublicConfig } from "@/lib/usePublicConfig";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -42,6 +44,7 @@ import type {
 } from "@/lib/types";
 
 export default function AdminTicketDetailPage() {
+  const mode = usePublicConfig();
   const params = useParams<{ ticket_no: string }>();
   const ticketNo = decodeURIComponent(params.ticket_no ?? "");
   const router = useRouter();
@@ -444,7 +447,7 @@ export default function AdminTicketDetailPage() {
               </div>
             </dl>
 
-            <div
+            {mode === "enterprise" && <div
               className={`mt-4 rounded-xl border p-4 ${
                 detail.verified_email
                   ? "border-[#CBE0D5] bg-[#EDF4F0]/60"
@@ -486,6 +489,7 @@ export default function AdminTicketDetailPage() {
               </div>
             </div>
 
+            }
             <div className="mt-4 rounded-xl border border-hairline bg-stonewash/50 p-4">
               <div className="text-xs font-medium uppercase tracking-wider text-ink-secondary">
                 订单号解析溯源（Order Provenance）
@@ -534,6 +538,7 @@ export default function AdminTicketDetailPage() {
             </div>
           </section>
 
+          <WalkthroughEvidence detail={detail} />
           <section
             aria-label="当前生效 AI 研判快照"
             className="editorial-card border-hairline bg-stonewash/30 p-6"

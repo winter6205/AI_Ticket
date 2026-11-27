@@ -1,0 +1,96 @@
+- generic [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - link "AI Ticket · 智能工单" [ref=e4] [cursor=pointer]:
+        - /url: /
+        - generic [ref=e9]:
+          - generic [ref=e10]: AI Ticket
+          - generic [ref=e11]: · 智能工单
+      - navigation "主导航" [ref=e13]:
+        - link "客户服务" [ref=e14] [cursor=pointer]:
+          - /url: /
+        - link "管理后台" [ref=e18] [cursor=pointer]:
+          - /url: /admin
+  - main [ref=e25]:
+    - generic [ref=e139]:
+      - heading "对比两张订单" [level=1] [ref=e140]
+      - paragraph [ref=e141]: 此操作会创建真实工单，并可能发送通知。请先核对两次提交的内容。
+      - generic [ref=e142]:
+        - generic [ref=e143]:
+          - text: 客户姓名
+          - textbox "客户姓名" [disabled] [ref=e144]: 示例客户
+        - generic [ref=e145]:
+          - text: 联系邮箱
+          - textbox "联系邮箱" [disabled] [ref=e146]: demo@example.test
+        - generic [ref=e147]:
+          - text: 第一张订单
+          - textbox "第一张订单" [disabled] [ref=e148]: A1002
+        - generic [ref=e149]:
+          - text: 第二张订单
+          - textbox "第二张订单" [disabled] [ref=e150]: A1001
+        - generic [ref=e151]:
+          - text: 投诉内容
+          - textbox "投诉内容" [disabled] [ref=e152]: 订单 A1002 疑似重复扣款，请协助核查。
+        - paragraph [ref=e153]: 第二次提交内容：订单 A1001 疑似重复扣款，请协助核查。
+        - button "创建并对比" [disabled] [ref=e154]
+      - generic [ref=e155]:
+        - generic [ref=e156]:
+          - generic [ref=e157]:
+            - heading "订单 A1002" [level=2] [ref=e158]
+            - link "TKT-20261127-0001" [ref=e159] [cursor=pointer]:
+              - /url: /admin/tickets/TKT-20261127-0001
+            - paragraph [ref=e160]: 分析状态：SUCCEEDED
+            - paragraph [ref=e161]: 优先级：高 · 建议：已核实为重复扣款（2 笔成功扣款，合计 598.00 元），请转支付/财务人工专项处理：核实重复扣款原因并向客户同步核查结论，按退款流程提交其中一笔 299.00 元的退款申请，退款进度与到账时间需以实际处理结果为准，切勿向客户承诺已退款或已原路退回；同时跟进订单 A1002 的待发货状态，避免影响正常履约。
+          - region "事实与接收记录" [ref=e162]:
+            - heading "订单与支付证据" [level=2] [ref=e163]
+            - paragraph [ref=e164]: 生效分析运行：#1 (ID 1)
+            - generic [ref=e165]:
+              - strong [ref=e166]: query_order · 调用 1
+              - group [ref=e167]:
+                - generic "原始工具记录" [ref=e168]
+                - generic [ref=e203]: "{ \"exists\": true, \"order_id\": \"A1002\", \"status\": \"待发货\" }"
+            - generic [ref=e169]:
+              - strong [ref=e170]: query_payment · 调用 2
+              - generic [ref=e171]:
+                - paragraph [ref=e172]: 成功付款数：2
+                - paragraph [ref=e173]: 付款 2：299.00 CNY · SUCCESS
+                - paragraph [ref=e174]: 付款 3：299.00 CNY · SUCCESS
+              - group [ref=e175]:
+                - generic "原始工具记录" [ref=e176]
+                - generic [ref=e204]: "{ \"exists\": true, \"order_id\": \"A1002\", \"records\": [ { \"id\": 2, \"order_id\": \"A1002\", \"amount_cents\": 29900, \"currency\": \"CNY\", \"status\": \"SUCCESS\", \"paid_at\": \"2026-11-26T08:10:00Z\" }, { \"id\": 3, \"order_id\": \"A1002\", \"amount_cents\": 29900, \"currency\": \"CNY\", \"status\": \"SUCCESS\", \"paid_at\": \"2026-11-26T08:11:00Z\" } ], \"successful_payment_count\": 2, \"total_success_amount_cents\": 59800, \"currency\": \"CNY\" }"
+            - paragraph [ref=e177]: 发送端状态：SENT
+            - generic [ref=e178]:
+              - button "查看模拟接收端记录" [ref=e179] [cursor=pointer]
+              - generic [ref=e207]:
+                - paragraph [ref=e208]: 接收端本次运行匹配 1 条；重启后收件箱会清空。
+                - generic [ref=e209]:
+                  - paragraph [ref=e210]: 2026-11-27T04:12:16.734418Z
+                  - generic [ref=e211]: 【紧急工单告警】 工单编号：TKT-20261127-0001 优先级：高 处理部门：售后组 负责人：林悦 问题摘要：客户反馈订单 A1002 疑似重复扣款。经核查：订单存在，状态为“待发货”；支付记录共 2 笔成功扣款，每笔 299.00 元人民币，合计 598.00 元人民币，确认为重复扣款。
+        - generic [ref=e180]:
+          - generic [ref=e181]:
+            - heading "订单 A1001" [level=2] [ref=e182]
+            - link "TKT-20261127-0002" [ref=e183] [cursor=pointer]:
+              - /url: /admin/tickets/TKT-20261127-0002
+            - paragraph [ref=e184]: 分析状态：SUCCEEDED
+            - paragraph [ref=e185]: 优先级：中 · 建议：向客户说明经核实该订单仅有 1 笔成功扣款（199.00 元），不存在重复扣款；建议客户核对银行/支付渠道账单流水，如客户仍持有多笔扣款凭证，请其提供具体扣款时间与交易流水号以便进一步人工核查。
+          - region "事实与接收记录" [ref=e186]:
+            - heading "订单与支付证据" [level=2] [ref=e187]
+            - paragraph [ref=e188]: 生效分析运行：#1 (ID 2)
+            - generic [ref=e189]:
+              - strong [ref=e190]: query_order · 调用 1
+              - group [ref=e191]:
+                - generic "原始工具记录" [ref=e192]
+                - generic [ref=e205]: "{ \"exists\": true, \"order_id\": \"A1001\", \"status\": \"已发货\" }"
+            - generic [ref=e193]:
+              - strong [ref=e194]: query_payment · 调用 2
+              - generic [ref=e195]:
+                - paragraph [ref=e196]: 成功付款数：1
+                - paragraph [ref=e197]: 付款 1：199.00 CNY · SUCCESS
+              - group [ref=e198]:
+                - generic "原始工具记录" [ref=e199]
+                - generic [ref=e206]: "{ \"exists\": true, \"order_id\": \"A1001\", \"records\": [ { \"id\": 1, \"order_id\": \"A1001\", \"amount_cents\": 19900, \"currency\": \"CNY\", \"status\": \"SUCCESS\", \"paid_at\": \"2026-11-26T08:00:00Z\" } ], \"successful_payment_count\": 1, \"total_success_amount_cents\": 19900, \"currency\": \"CNY\" }"
+            - paragraph [ref=e200]: 发送端状态：NONE
+            - generic [ref=e201]:
+              - button "查看模拟接收端记录" [active] [ref=e202] [cursor=pointer]
+              - paragraph [ref=e213]: 接收端本次运行匹配 0 条；重启后收件箱会清空。
+  - alert [ref=e71]

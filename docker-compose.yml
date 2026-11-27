@@ -4,7 +4,7 @@ services:
       context: ./feishu-mock
       dockerfile: Dockerfile
     ports:
-      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:${MOCK_HOST_PORT:-9000}:9000"
     restart: unless-stopped
 
   backend:
@@ -13,7 +13,7 @@ services:
       dockerfile: Dockerfile
       target: ${BACKEND_BUILD_TARGET:-default}
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${BACKEND_HOST_PORT:-8000}:8000"
     volumes:
       - ticket_data:/app/data
     extra_hosts:
@@ -60,7 +60,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${WEB_HOST_PORT:-3000}:3000"
     environment:
       BACKEND_INTERNAL_URL: http://backend:8000
       AUTH_MODE: ${AUTH_MODE:-demo}

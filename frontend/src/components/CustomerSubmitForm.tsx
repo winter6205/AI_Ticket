@@ -45,7 +45,8 @@ interface CustomerSubmitFormProps {
 }
 
 export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
-  const isEnterprise = usePublicConfig() === "enterprise";
+  const mode = usePublicConfig();
+  const isEnterprise = mode === "enterprise";
 
   const [submissionId, setSubmissionId] = useState<string>("");
   const [customerName, setCustomerName] = useState("");
@@ -127,6 +128,7 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
       const result = await createPublicTicket(payload);
       setRecoveryPayload(null);
       setRecoveryNotice(null);
+      sessionStorage.setItem("recentTicketNo", result.ticket.ticket_no);
       setReceipt({
         ticket: result.ticket,
         submittedEmail: payload.customer_email,
@@ -239,6 +241,17 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
     } finally {
       setIsResending(false);
     }
+  }
+
+  function useExamples() {
+    if (isLocked || mode !== "demo") return null;
+    function fill(payment: boolean) {
+      setCustomerName("示例客户"); setCustomerEmail("demo@example.test");
+      setOrderId(payment ? "A1002" : "");
+      setDescription(payment ? "订单 A1002 疑似重复扣款，请协助核查。" : "请问如何使用产品的基础功能？");
+      setConfirmedOrderId(null);
+    }
+    return <div className="mt-4 flex gap-2"><button type="button" className="btn-secondary" onClick={() => fill(false)}>普通咨询示例</button><button type="button" className="btn-secondary" onClick={() => fill(true)}>支付问题示例</button></div>;
   }
 
   if (receipt) {
@@ -396,6 +409,7 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
         </p>
       </div>
 
+      {useExamples()}
       {recoveryPayload && recoveryNotice && (
         <div
           role="alert"

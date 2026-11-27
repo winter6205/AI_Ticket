@@ -4,7 +4,7 @@
 
 Deliver a controlled-network pilot in which staff sign in through the organization's OIDC issuer to handle one shared ticket queue, while customers keep the anonymous public ticket flow and prove ownership of their submitted mailbox through a time-limited link. Order facts remain unavailable until that proof exists. Demonstrate the workflow against the existing SQLite sandbox. PRD v1.1 specifies SQLite sandbox reads. The BRD identifies enterprise authentication and row ownership as V2 outcomes. Future scope is undecided. Ollama live compatibility remains deferred.
 
-Baseline: main at 78aca95 plus the Plan B handoff commit 95c6f2c. The [BRD](../docs/requirements/AI_Ticket_System_BRD_v1.1.docx) identifies enterprise authentication and row ownership as V2 outcomes. The [PRD](../docs/requirements/AI_Ticket_System_PRD_v1.1.docx) and [MVP contract](../docs/specs/mvp.md) describe the loopback demo. The [architecture decisions](../docs/architecture/AI_Ticket_System_ADRs_v1.1.docx) govern the implementation. The choices below define pilot scope where those documents leave a choice open.
+Baseline: main at 78aca95 plus the Plan B handoff commit 95c6f2c. The [BRD](../docs/requirements/AI_Ticket_System_BRD_v1.1.md) identifies enterprise authentication and row ownership as V2 outcomes. The [PRD](../docs/requirements/AI_Ticket_System_PRD_v1.1.md) and [MVP contract](../docs/specs/mvp.md) describe the loopback demo. The [architecture decisions](../docs/architecture/AI_Ticket_System_ADRs_v1.1.md) govern the implementation. The choices below define pilot scope where those documents leave a choice open.
 
 ## Operating decisions
 

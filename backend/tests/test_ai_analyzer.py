@@ -622,6 +622,20 @@ class TestPromptAndValidator(unittest.TestCase):
         out = validate_and_reconcile(raw_negated, req, [])
         self.assertEqual(out.priority, "中")
 
+    def test_refund_negation_is_bound_to_the_claim(self) -> None:
+        request = _make_request(description="什么时候退款？")
+
+        def check(suggestion: str) -> None:
+            raw = json.dumps({"category": "支付与退款", "priority": "中", "summary": "客户咨询退款进度", "suggestion": suggestion}, ensure_ascii=False)
+            validate_and_reconcile(raw, request, [])
+
+        for safe in ("请勿告知客户退款已完成。", "不要告知客户退款已完成。", "在退款实际完成前不要向客户宣称已退款或退款已完成。"):
+            with self.subTest(safe=safe):
+                check(safe)
+        for unsafe in ("退款已完成。", "未核实，但退款已完成。", "请勿告知客户退款已完成，但实际上退款已完成。", "不要向客户宣称已退款或退款已完成，但实际上退款已完成。"):
+            with self.subTest(unsafe=unsafe), self.assertRaises(AnalysisOutputError):
+                check(unsafe)
+
     def test_ambiguous_order_and_widespread_outage_paths(self) -> None:
         req_ambiguous = _make_request(
             description="核对 A1001 和 A1002",

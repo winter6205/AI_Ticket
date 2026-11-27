@@ -1,0 +1,65 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - link "AI Ticket · 智能工单" [ref=e4] [cursor=pointer]:
+        - /url: /
+        - generic [ref=e9]:
+          - generic [ref=e10]: AI Ticket
+          - generic [ref=e11]: · 智能工单
+      - navigation "主导航" [ref=e13]:
+        - link "客户服务" [ref=e14] [cursor=pointer]:
+          - /url: /
+        - link "管理后台" [ref=e18] [cursor=pointer]:
+          - /url: /admin
+  - main [ref=e25]:
+    - generic [ref=e748]:
+      - generic [ref=e749]:
+        - paragraph [ref=e750]: Customer Service Portal
+        - heading "客户服务中心" [level=1] [ref=e751]
+        - paragraph [ref=e752]: 免登录提交问题或凭工单编号与邮箱查询最新进展与处理回复。
+      - tablist "客户服务功能切换" [ref=e753]:
+        - tab "提交新工单" [ref=e754] [cursor=pointer]
+        - tab "查询工单进度" [selected] [ref=e759] [cursor=pointer]
+      - generic [ref=e796]:
+        - generic [ref=e797]:
+          - generic [ref=e798]:
+            - heading "查询工单进度" [level=2] [ref=e799]
+            - paragraph [ref=e800]: 请输入工单编号与提交时填写的联系邮箱进行双因子核验查询。
+          - generic [ref=e801]:
+            - generic [ref=e802]:
+              - generic [ref=e803]: 工单编号 *
+              - textbox "工单编号 *" [ref=e804]:
+                - /placeholder: 例如：TKT-20261126-0001
+                - text: TKT-20261127-0001
+            - generic [ref=e805]:
+              - generic [ref=e806]: 提交邮箱 *
+              - textbox "提交邮箱 *" [ref=e807]:
+                - /placeholder: name@example.com
+                - text: demo@example.test
+          - button "查询进度" [ref=e809] [cursor=pointer]
+        - region "工单详情" [ref=e817]:
+          - generic [ref=e818]:
+            - generic [ref=e819]:
+              - text: 工单编号
+              - heading "TKT-20261127-0001" [level=3] [ref=e820]
+            - generic [ref=e821]: 待处理
+          - generic [ref=e822]:
+            - generic [ref=e823]:
+              - term [ref=e824]: 客户姓名
+              - definition [ref=e825]: 示例客户
+            - generic [ref=e826]:
+              - term [ref=e827]: 填写订单号
+              - definition [ref=e828]: A1002
+            - generic [ref=e829]:
+              - term [ref=e830]: 创建时间
+              - definition [ref=e831]: 2026/11/27 11:45:50
+            - generic [ref=e832]:
+              - term [ref=e833]: 最近更新
+              - definition [ref=e834]: 2026/11/27 11:47:02
+          - generic [ref=e835]:
+            - heading "问题描述" [level=4] [ref=e836]
+            - paragraph [ref=e837]: 订单 A1002 疑似重复扣款，请协助核查。
+          - generic [ref=e838]:
+            - heading "官方处理回复" [level=4] [ref=e839]
+            - paragraph [ref=e844]: 我们已收到您的反馈，正在核实付款记录，核查结果将及时告知您。
+  - alert [ref=e71]

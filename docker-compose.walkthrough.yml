@@ -1,0 +1,9 @@
+services:
+  backend:
+    environment:
+      AUTH_MODE: demo
+      FEISHU_WEBHOOK_URL: http://feishu-mock:9000/webhook
+      ENABLE_TRACING: "false"
+  web:
+    environment:
+      AUTH_MODE: demo

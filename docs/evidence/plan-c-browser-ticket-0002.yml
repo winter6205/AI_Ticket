@@ -1,0 +1,229 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - link "AI Ticket · 智能工单" [ref=e4] [cursor=pointer]:
+        - /url: /
+        - generic [ref=e9]:
+          - generic [ref=e10]: AI Ticket
+          - generic [ref=e11]: · 智能工单
+      - navigation "主导航" [ref=e13]:
+        - link "客户服务" [ref=e14] [cursor=pointer]:
+          - /url: /
+        - link "管理后台" [ref=e18] [cursor=pointer]:
+          - /url: /admin
+  - main [ref=e25]:
+    - generic [ref=e214]:
+      - generic [ref=e215]:
+        - generic [ref=e216]:
+          - link "返回工单管理列表" [ref=e217] [cursor=pointer]:
+            - /url: /admin
+          - generic [ref=e221]:
+            - heading "TKT-20261127-0002" [level=1] [ref=e222]
+            - generic [ref=e223]: 待处理
+            - generic [ref=e224]: 优先级 · 中
+            - generic [ref=e225]: 分析完成
+            - generic [ref=e226]: 未触发 NONE
+        - generic [ref=e227]:
+          - button "刷新" [ref=e228] [cursor=pointer]
+          - button "重新分析" [ref=e235] [cursor=pointer]
+      - generic [ref=e239]:
+        - generic [ref=e240]:
+          - region "客户信息与订单溯源" [ref=e241]:
+            - heading "客户诉求与订单溯源" [level=2] [ref=e242]
+            - generic [ref=e243]:
+              - generic [ref=e244]:
+                - term [ref=e245]: 客户姓名
+                - definition [ref=e246]: 示例客户
+              - generic [ref=e247]:
+                - term [ref=e248]: 联系邮箱
+                - definition [ref=e249]: demo@example.test
+              - generic [ref=e250]:
+                - term [ref=e251]: 创建时间
+                - definition [ref=e252]: 2026/11/27 12:12:16
+              - generic [ref=e253]:
+                - term [ref=e254]: 更新时间
+                - definition [ref=e255]: 2026/11/27 12:12:19
+            - generic [ref=e256]:
+              - generic [ref=e257]: 订单号解析溯源（Order Provenance）
+              - generic [ref=e258]:
+                - generic [ref=e259]:
+                  - term [ref=e260]: 表单提交单号
+                  - definition [ref=e261]: A1001
+                - generic [ref=e262]:
+                  - term [ref=e263]: 生效查询单号
+                  - definition [ref=e264]: A1001
+                  - generic [ref=e265]: 来源：表单直接填写
+                - generic [ref=e266]:
+                  - term [ref=e267]: 识别候选单号
+                  - definition [ref=e268]:
+                    - generic [ref=e269]: A1001
+            - generic [ref=e270]:
+              - generic [ref=e271]: 原始问题描述
+              - paragraph [ref=e272]: 订单 A1001 疑似重复扣款，请协助核查。
+          - region "事实与接收记录" [ref=e273]:
+            - heading "订单与支付证据" [level=2] [ref=e274]
+            - paragraph [ref=e275]: 生效分析运行：#1 (ID 2)
+            - generic [ref=e276]:
+              - strong [ref=e277]: query_order · 调用 1
+              - group [ref=e278]:
+                - generic "原始工具记录" [ref=e279]
+            - generic [ref=e280]:
+              - strong [ref=e281]: query_payment · 调用 2
+              - generic [ref=e282]:
+                - paragraph [ref=e283]: 成功付款数：1
+                - paragraph [ref=e284]: 付款 1：199.00 CNY · SUCCESS
+              - group [ref=e285]:
+                - generic "原始工具记录" [ref=e286]
+            - paragraph [ref=e287]: 发送端状态：NONE
+            - button "查看模拟接收端记录" [ref=e289] [cursor=pointer]
+          - region "当前生效 AI 研判快照" [ref=e290]:
+            - generic [ref=e291]:
+              - generic [ref=e292]:
+                - heading "当前生效 AI 研判结果" [level=2] [ref=e293]
+                - paragraph [ref=e294]: 内部 AI 处理建议 · 仅管理端可见（绝不暴露给客户）
+              - generic [ref=e295]: 仅限内部
+            - generic [ref=e299]:
+              - generic [ref=e300]:
+                - generic [ref=e301]: AI 分类
+                - generic [ref=e302]: 支付与退款
+              - generic [ref=e303]:
+                - generic [ref=e304]: AI 优先级
+                - generic [ref=e305]: 优先级 · 中
+            - generic [ref=e307]:
+              - generic [ref=e308]:
+                - generic [ref=e309]: 问题摘要
+                - paragraph [ref=e310]: 客户反馈订单 A1001 疑似重复扣款，要求核查。经支付记录核实，该订单仅存在 1 笔成功扣款，金额 199.00 元（CNY），扣款时间 2026-11-26T08:00:00Z，未发现 2 笔及以上成功扣款；订单状态为已发货。客户描述与工具核查事实不符。
+              - generic [ref=e311]:
+                - generic [ref=e312]: 内部处理建议（AI Suggestion）
+                - paragraph [ref=e313]: 向客户说明经核实该订单仅有 1 笔成功扣款（199.00 元），不存在重复扣款；建议客户核对银行/支付渠道账单流水，如客户仍持有多笔扣款凭证，请其提供具体扣款时间与交易流水号以便进一步人工核查。
+        - generic [ref=e314]:
+          - region "工单流转与分派" [ref=e315]:
+            - heading "处置操作台" [level=2] [ref=e316]
+            - generic [ref=e317]:
+              - generic [ref=e318]:
+                - generic [ref=e319]: 处理状态（支持双向修正）
+                - generic [ref=e320]:
+                  - combobox "处理状态（支持双向修正）" [ref=e321]:
+                    - option "待处理" [selected]
+                    - option "处理中"
+                    - option "已解决"
+                  - button "更新状态" [ref=e322] [cursor=pointer]
+              - generic [ref=e328]:
+                - generic [ref=e329]: 部门与负责人（独立改派，不篡改 AI 分类）
+                - generic [ref=e331]:
+                  - generic [ref=e332]:
+                    - generic [ref=e333]: 负责部门
+                    - combobox "负责部门" [ref=e334]:
+                      - option "未分配部门"
+                      - option "售后组" [selected]
+                      - option "客服组"
+                      - option "技术组"
+                  - generic [ref=e335]:
+                    - generic [ref=e336]:
+                      - generic [ref=e337]: 负责人
+                      - button "填入部门默认负责人" [ref=e338] [cursor=pointer]
+                    - textbox "负责人" [ref=e339]:
+                      - /placeholder: 输入负责人姓名
+                      - text: 林悦
+                  - button "保存部门与负责人改派" [ref=e340] [cursor=pointer]
+              - generic [ref=e346]:
+                - generic [ref=e347]: 对外公开回复 · 客户可见
+                - textbox "撰写面向客户的公开处理回复（保存后客户查询页面立即可见）…" [ref=e353]
+                - button "发布公开回复" [ref=e354] [cursor=pointer]
+          - region "紧急通知控制" [ref=e360]:
+            - generic [ref=e361]:
+              - heading "高优告警投递控制" [level=2] [ref=e368]
+              - generic [ref=e369]: 未触发 NONE
+            - generic [ref=e370]:
+              - paragraph [ref=e371]: 当前工单非高优先级，不触发紧急告警重发。
+              - button "手动重试通知" [disabled] [ref=e372]
+      - generic [ref=e379]:
+        - region "AI 分析与工具调用记录" [ref=e380]:
+          - generic [ref=e381]:
+            - heading "分析执行记录与工具调用链" [level=2] [ref=e386]
+            - generic [ref=e387]: 共 1 次运行
+          - generic [ref=e389]:
+            - 'button "Run #1 AUTO 分析完成 优先级 · 中 deepseek-flash 耗时 2.25 s Token 2,514 成本 $0.000397 2026/11/27 12:12:16" [expanded] [ref=e390] [cursor=pointer]':
+              - generic [ref=e391]:
+                - generic [ref=e394]: "Run #1"
+                - generic [ref=e395]: AUTO
+                - generic [ref=e396]: 分析完成
+                - generic [ref=e397]: 优先级 · 中
+                - generic [ref=e398]: deepseek-flash
+              - generic [ref=e399]:
+                - generic [ref=e400]: 耗时 2.25 s
+                - generic [ref=e401]: Token 2,514
+                - generic [ref=e402]: 成本 $0.000397
+                - generic [ref=e403]: 2026/11/27 12:12:16
+            - generic [ref=e404]:
+              - generic [ref=e405]:
+                - generic [ref=e406]:
+                  - text: 分类结果
+                  - generic [ref=e407]: 支付与退款
+                - generic [ref=e408]:
+                  - text: Prompt Tokens
+                  - generic [ref=e409]: 2,192
+                - generic [ref=e410]:
+                  - text: Completion Tokens
+                  - generic [ref=e411]: "322"
+                - generic [ref=e412]:
+                  - text: 工具调用数
+                  - generic [ref=e413]: "2"
+              - generic [ref=e414]: 本次摘要：客户反馈订单 A1001 疑似重复扣款，要求核查。经支付记录核实，该订单仅存在 1 笔成功扣款，金额 199.00 元（CNY），扣款时间 2026-11-26T08:00:00Z，未发现 2 笔及以上成功扣款；订单状态为已发货。客户描述与工具核查事实不符。
+              - generic [ref=e415]: 本次建议：向客户说明经核实该订单仅有 1 笔成功扣款（199.00 元），不存在重复扣款；建议客户核对银行/支付渠道账单流水，如客户仍持有多笔扣款凭证，请其提供具体扣款时间与交易流水号以便进一步人工核查。
+              - generic [ref=e416]:
+                - generic [ref=e417]: 工具调用明细（2）
+                - generic [ref=e421]:
+                  - generic [ref=e422]:
+                    - generic [ref=e423]:
+                      - generic [ref=e424]:
+                        - generic [ref=e425]: "#1"
+                        - generic [ref=e426]: query_order
+                      - generic [ref=e427]: 1 ms · 2026/11/27 12:12:17
+                    - generic [ref=e428]:
+                      - generic [ref=e429]:
+                        - generic [ref=e430]: Arguments
+                        - generic [ref=e431]: "{ \"order_id\": \"A1001\" }"
+                      - generic [ref=e432]:
+                        - generic [ref=e433]: Result
+                        - generic [ref=e434]: "{ \"exists\": true, \"order_id\": \"A1001\", \"status\": \"已发货\" }"
+                  - generic [ref=e435]:
+                    - generic [ref=e436]:
+                      - generic [ref=e437]:
+                        - generic [ref=e438]: "#2"
+                        - generic [ref=e439]: query_payment
+                      - generic [ref=e440]: 0 ms · 2026/11/27 12:12:17
+                    - generic [ref=e441]:
+                      - generic [ref=e442]:
+                        - generic [ref=e443]: Arguments
+                        - generic [ref=e444]: "{ \"order_id\": \"A1001\" }"
+                      - generic [ref=e445]:
+                        - generic [ref=e446]: Result
+                        - generic [ref=e447]: "{ \"exists\": true, \"order_id\": \"A1001\", \"records\": [ { \"id\": 1, \"order_id\": \"A1001\", \"amount_cents\": 19900, \"currency\": \"CNY\", \"status\": \"SUCCESS\", \"paid_at\": \"2026-11-26T08:00:00Z\" } ], \"successful_payment_count\": 1, \"total_success_amount_cents\": 19900, \"currency\": \"CNY\" }"
+        - region "通知投递历史" [ref=e448]:
+          - generic [ref=e449]:
+            - heading "紧急通知投递流水" [level=2] [ref=e456]
+            - generic [ref=e457]: 共 0 条记录
+          - paragraph [ref=e458]: 暂无紧急通知投递记录（仅高优先级工单触发飞书告警）。
+        - region "审计事件时间线" [ref=e459]:
+          - generic [ref=e460]:
+            - heading "审计事件时间线" [level=2] [ref=e466]
+            - generic [ref=e467]: 共 2 条事件
+          - list [ref=e468]:
+            - listitem [ref=e469]:
+              - generic [ref=e470]:
+                - generic [ref=e471]:
+                  - generic [ref=e472]: 工单创建
+                  - generic [ref=e473]: TICKET_CREATED
+                  - generic [ref=e474]: "actor: system"
+                - generic [ref=e475]: 2026/11/27 12:12:16
+              - generic [ref=e476]: "{ \"ticket_no\": \"TKT-20261127-0002\", \"order_source\": \"FIELD\", \"effective_order_id\": \"A1001\" }"
+            - listitem [ref=e477]:
+              - generic [ref=e478]:
+                - generic [ref=e479]:
+                  - generic [ref=e480]: AI 分析完成
+                  - generic [ref=e481]: ANALYSIS_SUCCEEDED
+                  - generic [ref=e482]: "actor: system"
+                - generic [ref=e483]: 2026/11/27 12:12:19
+              - generic [ref=e484]: "{ \"run_id\": 2, \"category\": \"支付与退款\", \"priority\": \"中\", \"department_id\": \"after_sales\" }"
+  - alert [ref=e71]

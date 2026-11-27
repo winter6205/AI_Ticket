@@ -58,3 +58,25 @@ Browser acceptance ran through the enterprise Web origin on `127.0.0.1:3000` aga
 ## Open Gaps
 
 - **M6 host Ollama compatibility**: Live compatibility run against a tool-capable host model via `http://host.docker.internal:11434/v1` remains open because no local Ollama server was running on the test host (`ConnectError: Connection refused`).
+
+## Product walkthrough increment (2026-11-27)
+
+Implemented on `feat/product-walkthrough` in a separate worktree. The frontend supports editable examples, a recent-ticket workbench link, effective-run evidence, a demo-only read-only receiver adapter and two real-ticket payment comparison. The host CLI runs five acceptance scenarios in a dedicated Compose project on ports 13000/18000/19000.
+
+Frontend checks: `pnpm test` (16 passed), `pnpm typecheck`, and `pnpm build` passed. Runner checks: `python3 -m unittest discover -s scripts -v` (13 passed). Final Standards and Spec review High findings were repaired and closed by their original reviewers. Python Radon maximum is 12; TypeScript compiler AST branch counts give a maximum of 9 for new functions. The existing detail-page function increased from 47 to 48 under that approximate metric (Medium advisory); exact ESLint/clone checks were not available.
+
+Live browser submission, role switching, reply publication and public lookup succeeded. Independent payment tickets `TKT-20261127-0004` and `TKT-20261127-0005` showed two CNY 299 payments/high/one receipt versus one CNY 199 payment/medium/zero receipts. A failed second create retained the first receipt and allowed retry. Enterprise direct access returned 404; malformed receiver identifiers returned 400. UNKNOWN plus a stored receipt and missing facts were additionally checked with focused response fixtures in the browser.
+
+Live acceptance is **pending**, not a release pass. Repeated real-model runs include validator rejections of unsupported completed-refund claims. The CLI preserves discrepancies, marks dependent checks skipped and exits nonzero. Earlier successful runs do not replace failed final-candidate observations. See [runner evidence](../scripts/walkthrough-evidence.md) and [shared specification](specs/product-walkthrough.md). Narrative advice and the later first-time-user five-minute observation remain human assessments. No CI was run.
+
+## Integrated walkthrough follow-up (Plan C)
+
+Candidate `ba21f2b` corrects demonstrated refund-negation scope defects, with 111 backend tests passing and final Standards/Spec review clear. A live five-case run exited 1: payment-comparison model responses were rejected and their raw text was unavailable; related acceptance remains open. Successful captured calls do not establish the failed calls' cause. An operator-authorized fresh-context agent completed the browser journey in 130 seconds, with correct visibility and escalation explanations, but encountered an A1002 comparison analysis failure. This substitutes for, and does not claim, a human observation. See [Plan C evidence](product-walkthrough-integration-evidence.md). Earlier historical discrepancies remain recorded. No CI was run.
+
+## Real submission-chain diagnostic follow-up
+
+On `c2c4bbf`, a captured prohibition on prematurely declaring a refund demonstrated a validator false rejection and justified a focused correction. Backend tests: 111 passed; final Standards/Spec reviews clear. One uninstrumented full acceptance command exited 0; real browser payment comparison also passed via the authorized agent substitute. The full run includes a failed subsequent reanalysis with unavailable raw output, so it does not verify successful-reanalysis no-resend; this gap remains explicit. Effective advice was assessed by an agent, not a human; real human use remains unmeasured. See [updated integration evidence](product-walkthrough-integration-evidence.md#real-chain-capture-follow-up). Historical failures are retained. No CI, release, merge or video work was performed.
+
+## Successful-reanalysis no-resend closure
+
+The runner now rejects failed reanalysis even when receipts remain unchanged (`4d51eb4`, single-snapshot follow-up `734c6b2`). Fifteen runner tests pass. One targeted live same-ticket check passed all 11 assertions: successful/high AUTO run 1 and successful/high MANUAL run 2, unchanged SENT attempt 1 and one matching receiver record. The specific success-path gap is closed; prior model failures remain historical evidence. No other cases or CI were rerun. See [focused evidence](../docs/evidence/no-resend-verification.md).
