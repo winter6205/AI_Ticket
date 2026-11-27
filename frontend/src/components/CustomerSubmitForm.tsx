@@ -1,17 +1,23 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  ArrowRight,
   Check,
   Copy,
+  CreditCard,
   FileCheck2,
+  HelpCircle,
   Loader2,
   MailCheck,
   RefreshCw,
   RotateCcw,
   Send,
   ShieldAlert,
+  Sparkles,
+  Wrench,
 } from "lucide-react";
 import {
   AmbiguousTransportError,
@@ -27,6 +33,91 @@ import { usePublicConfig } from "@/lib/usePublicConfig";
 import { StatusBadge } from "./Badges";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+type ScenarioKey = "order_payment" | "technical" | "general";
+
+interface ScenarioOption {
+  key: ScenarioKey;
+  title: string;
+  summary: string;
+  orderBadge: string;
+  descriptionPlaceholder: string;
+  emphasizeOrder: boolean;
+  Icon: typeof CreditCard;
+}
+
+const SCENARIO_OPTIONS: readonly ScenarioOption[] = [
+  {
+    key: "order_payment",
+    title: "订单与支付异常",
+    summary: "重复扣款、退款进度、订单状态异常",
+    orderBadge: "推荐填写，便于自动核查订单与付款",
+    descriptionPlaceholder:
+      "请描述订单支付异常、重复扣款或退款进度情况，例如：订单 A1002 疑似重复扣款，请协助核查（不少于 5 个字符）…",
+    emphasizeOrder: true,
+    Icon: CreditCard,
+  },
+  {
+    key: "technical",
+    title: "技术故障与报错",
+    summary: "页面异常、功能报错、接口故障",
+    orderBadge: "选填，如有相关订单可补充",
+    descriptionPlaceholder:
+      "请描述报错页面、异常提示或复现步骤（不少于 5 个字符）…",
+    emphasizeOrder: false,
+    Icon: Wrench,
+  },
+  {
+    key: "general",
+    title: "常规产品咨询",
+    summary: "功能使用、账户设置、规则说明",
+    orderBadge: "选填，通常无需填写",
+    descriptionPlaceholder:
+      "请描述您想咨询的产品功能、账户设置或服务规则问题（不少于 5 个字符）…",
+    emphasizeOrder: false,
+    Icon: HelpCircle,
+  },
+];
+
+interface DemoQuickFillPreset {
+  id: string;
+  label: string;
+  scenario: ScenarioKey;
+  customerName: string;
+  customerEmail: string;
+  orderId: string;
+  description: string;
+}
+
+const DEMO_QUICK_FILL_PRESETS: readonly DemoQuickFillPreset[] = [
+  {
+    id: "general",
+    label: "普通咨询",
+    scenario: "general",
+    customerName: "示例客户",
+    customerEmail: "demo@example.test",
+    orderId: "",
+    description: "请问如何使用产品的基础功能？",
+  },
+  {
+    id: "a1002",
+    label: "订单 A1002 重复扣款",
+    scenario: "order_payment",
+    customerName: "示例客户",
+    customerEmail: "demo@example.test",
+    orderId: "A1002",
+    description: "订单 A1002 疑似重复扣款，请协助核查。",
+  },
+  {
+    id: "a1001",
+    label: "订单 A1001 单笔扣款",
+    scenario: "order_payment",
+    customerName: "示例客户",
+    customerEmail: "demo@example.test",
+    orderId: "A1001",
+    description: "订单 A1001 疑似重复扣款，请协助核查。",
+  },
+];
 
 interface ReceiptState {
   ticket: PublicTicketView;
@@ -46,9 +137,12 @@ interface CustomerSubmitFormProps {
 
 export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
   const mode = usePublicConfig();
+  const isDemo = mode === "demo";
   const isEnterprise = mode === "enterprise";
 
   const [submissionId, setSubmissionId] = useState<string>("");
+  const [selectedScenario, setSelectedScenario] =
+    useState<ScenarioKey>("order_payment");
   const [customerName, setCustomerName] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
   const [orderId, setOrderId] = useState("");
@@ -188,12 +282,30 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
   }
 
   function handleNewTicketAfterReceipt() {
+    setSelectedScenario("order_payment");
     setCustomerName("");
     setCustomerEmail("");
     setOrderId("");
     setDescription("");
     handleStartFresh();
   }
+
+  function applyDemoPreset(preset: DemoQuickFillPreset) {
+    if (isLocked || !isDemo) {
+      return;
+    }
+    setSelectedScenario(preset.scenario);
+    setCustomerName(preset.customerName);
+    setCustomerEmail(preset.customerEmail);
+    setOrderId(preset.orderId);
+    setDescription(preset.description);
+    setConfirmedOrderId(null);
+    setFormError(null);
+  }
+
+  const activeScenario =
+    SCENARIO_OPTIONS.find((option) => option.key === selectedScenario) ??
+    SCENARIO_OPTIONS[0];
 
   async function handleCopyTicketNo(ticketNo: string) {
     try {
@@ -243,17 +355,6 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
     }
   }
 
-  function useExamples() {
-    if (isLocked || mode !== "demo") return null;
-    function fill(payment: boolean) {
-      setCustomerName("示例客户"); setCustomerEmail("demo@example.test");
-      setOrderId(payment ? "A1002" : "");
-      setDescription(payment ? "订单 A1002 疑似重复扣款，请协助核查。" : "请问如何使用产品的基础功能？");
-      setConfirmedOrderId(null);
-    }
-    return <div className="mt-4 flex gap-2"><button type="button" className="btn-secondary" onClick={() => fill(false)}>普通咨询示例</button><button type="button" className="btn-secondary" onClick={() => fill(true)}>支付问题示例</button></div>;
-  }
-
   if (receipt) {
     const { ticket, submittedEmail, replayed } = receipt;
     return (
@@ -269,7 +370,7 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
               </h2>
               <p className="mt-1 text-sm text-ink-secondary">
                 {replayed
-                  ? "系统识别到相同提交凭证，已为您直接返回原受理回执，未产生重复工单。"
+                  ? "系统识别到相同提交，已为您直接返回原受理回执，未产生重复工单。"
                   : "您的服务请求已正式建单并进入处理队列。"}
               </p>
             </div>
@@ -380,21 +481,34 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
           </div>
         )}
 
-        <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-hairline pt-5">
-          <button
-            type="button"
-            onClick={() => onGoToLookup(ticket.ticket_no, submittedEmail)}
-            className="btn-secondary"
-          >
-            查询该工单进度
-          </button>
-          <button
-            type="button"
-            onClick={handleNewTicketAfterReceipt}
-            className="btn-primary"
-          >
-            提交新工单
-          </button>
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-5">
+          <div>
+            {isDemo && (
+              <Link
+                href={`/admin/tickets/${encodeURIComponent(ticket.ticket_no)}`}
+                className="btn-secondary border-celadon-ring bg-celadon-wash/60 text-celadon hover:bg-celadon-wash"
+              >
+                <span>前往管理后台查看研判详情</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={() => onGoToLookup(ticket.ticket_no, submittedEmail)}
+              className="btn-secondary"
+            >
+              查询该工单进度
+            </button>
+            <button
+              type="button"
+              onClick={handleNewTicketAfterReceipt}
+              className="btn-primary"
+            >
+              提交新工单
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -405,11 +519,39 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
       <div className="border-b border-hairline pb-5">
         <h2 className="text-lg font-semibold text-ink-primary">填写工单信息</h2>
         <p className="mt-1 text-sm text-ink-secondary">
-          请简要描述您遇到的问题，若涉及订单可填写单号，系统将自动分派给相应团队。
+          请选择最符合您当前情况的问题类型并补充描述，系统将自动分派给相应团队。
         </p>
       </div>
 
-      {useExamples()}
+      {isDemo && !isLocked && (
+        <div
+          aria-label="演示快捷填入"
+          className="mt-5 rounded-xl border border-dashed border-hairline bg-stonewash/70 p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+              <Sparkles className="h-3.5 w-3.5 text-celadon" />
+              <span>演示快捷填入（填入后可自由编辑）</span>
+            </div>
+            <span className="rounded-full border border-hairline bg-white px-2 py-0.5 text-[11px] font-medium text-ink-muted">
+              Demo
+            </span>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {DEMO_QUICK_FILL_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => applyDemoPreset(preset)}
+                className="btn-secondary py-1.5 text-xs"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {recoveryPayload && recoveryNotice && (
         <div
           role="alert"
@@ -466,71 +608,62 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
         </div>
       )}
 
-      <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2">
-        <div>
-          <label
-            htmlFor="customer_name"
-            className="mb-1.5 block text-sm font-medium text-ink-primary"
-          >
-            客户姓名 <span className="text-[#9B3B33]">*</span>
-          </label>
-          <input
-            id="customer_name"
-            type="text"
-            maxLength={64}
-            required
-            disabled={isLocked}
-            value={customerName}
-            onChange={(e) => setCustomerName(e.target.value)}
-            placeholder="例如：林先生 / Alice"
-            className="editorial-input"
-          />
-        </div>
-
-        <div>
-          <label
-            htmlFor="customer_email"
-            className="mb-1.5 block text-sm font-medium text-ink-primary"
-          >
-            联系邮箱 <span className="text-[#9B3B33]">*</span>
-          </label>
-          <input
-            id="customer_email"
-            type="email"
-            maxLength={128}
-            required
-            disabled={isLocked}
-            value={customerEmail}
-            onChange={(e) => setCustomerEmail(e.target.value)}
-            placeholder="name@example.com"
-            className="editorial-input"
-          />
-        </div>
-      </div>
-
-      <div className="mt-5">
-        <label
-          htmlFor="order_id"
-          className="mb-1.5 flex items-center justify-between text-sm font-medium text-ink-primary"
+      <div className="mt-6">
+        <span className="mb-2.5 block text-sm font-medium text-ink-primary">
+          问题类型指引
+        </span>
+        <div
+          role="radiogroup"
+          aria-label="问题类型指引"
+          className="grid grid-cols-1 gap-3 sm:grid-cols-3"
         >
-          <span>订单号（可选）</span>
-          <span className="text-xs font-normal text-ink-muted">
-            如 A1001，留空时将从正文中自动识别
-          </span>
-        </label>
-        <input
-          id="order_id"
-          type="text"
-          maxLength={32}
-          disabled={isLocked}
-          value={orderId}
-          onChange={(e) => setOrderId(e.target.value)}
-          placeholder="例如：A1002"
-          className="editorial-input font-mono"
-        />
+          {SCENARIO_OPTIONS.map((option) => {
+            const selected = option.key === selectedScenario;
+            const ScenarioIcon = option.Icon;
+            return (
+              <button
+                key={option.key}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={isLocked}
+                onClick={() => setSelectedScenario(option.key)}
+                className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
+                  selected
+                    ? "border-celadon bg-celadon-wash/60 ring-1 ring-celadon-ring"
+                    : "border-hairline bg-porcelain/60 hover:border-celadon-ring hover:bg-white"
+                }`}
+              >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <span
+                    className={`flex h-7 w-7 items-center justify-center rounded-lg ${
+                      selected
+                        ? "bg-celadon text-white"
+                        : "bg-stonewash text-ink-secondary"
+                    }`}
+                  >
+                    <ScenarioIcon className="h-4 w-4" strokeWidth={1.8} />
+                  </span>
+                  {selected && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-celadon shadow-card">
+                      <Check className="h-3 w-3" />
+                      <span>当前选择</span>
+                    </span>
+                  )}
+                </div>
+                <span className="mt-2.5 text-sm font-medium text-ink-primary">
+                  {option.title}
+                </span>
+                <span className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                  {option.summary}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      <div className="mt-5">
+      <div className="mt-6">
         <label
           htmlFor="description"
           className="mb-1.5 flex items-center justify-between text-sm font-medium text-ink-primary"
@@ -550,8 +683,49 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
           disabled={isLocked}
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          placeholder="请详细描述您遇到的问题、报错现象或订单情况（不少于 5 个字符）…"
+          placeholder={activeScenario.descriptionPlaceholder}
           className="editorial-input resize-y leading-relaxed"
+        />
+      </div>
+
+      <div
+        className={`mt-5 rounded-xl border p-4 transition-colors ${
+          activeScenario.emphasizeOrder
+            ? "border-celadon-ring bg-celadon-wash/35"
+            : "border-hairline/80 bg-porcelain/50"
+        }`}
+      >
+        <label
+          htmlFor="order_id"
+          className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-sm font-medium text-ink-primary"
+        >
+          <span className="flex flex-wrap items-center gap-2">
+            <span>订单号（可选）</span>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                activeScenario.emphasizeOrder
+                  ? "border border-celadon-ring bg-white text-celadon"
+                  : "border border-hairline bg-white text-ink-muted"
+              }`}
+            >
+              {activeScenario.orderBadge}
+            </span>
+          </span>
+          <span className="text-xs font-normal text-ink-muted">
+            如 A1001，留空时将从正文中自动识别
+          </span>
+        </label>
+        <input
+          id="order_id"
+          type="text"
+          maxLength={32}
+          disabled={isLocked}
+          value={orderId}
+          onChange={(e) => setOrderId(e.target.value)}
+          placeholder="例如：A1002"
+          className={`editorial-input font-mono ${
+            activeScenario.emphasizeOrder ? "border-celadon-ring" : ""
+          }`}
         />
       </div>
 
@@ -602,10 +776,49 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
         </div>
       )}
 
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-hairline pt-5">
-        <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-          提交凭证：{submissionId ? `${submissionId.slice(0, 8)}…` : "…"}
-        </span>
+      <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2">
+        <div>
+          <label
+            htmlFor="customer_name"
+            className="mb-1.5 block text-sm font-medium text-ink-primary"
+          >
+            客户姓名 <span className="text-[#9B3B33]">*</span>
+          </label>
+          <input
+            id="customer_name"
+            type="text"
+            maxLength={64}
+            required
+            disabled={isLocked}
+            value={customerName}
+            onChange={(e) => setCustomerName(e.target.value)}
+            placeholder="例如：林先生 / Alice"
+            className="editorial-input"
+          />
+        </div>
+
+        <div>
+          <label
+            htmlFor="customer_email"
+            className="mb-1.5 block text-sm font-medium text-ink-primary"
+          >
+            联系邮箱 <span className="text-[#9B3B33]">*</span>
+          </label>
+          <input
+            id="customer_email"
+            type="email"
+            maxLength={128}
+            required
+            disabled={isLocked}
+            value={customerEmail}
+            onChange={(e) => setCustomerEmail(e.target.value)}
+            placeholder="name@example.com"
+            className="editorial-input"
+          />
+        </div>
+      </div>
+
+      <div className="mt-6 flex justify-end border-t border-hairline pt-5">
         <button
           type="submit"
           disabled={isLocked}

@@ -1,15 +1,42 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, Clock, Loader2, MessageSquare, Search } from "lucide-react";
+import { AlertCircle, Check, Clock, Loader2, MessageSquare, Search } from "lucide-react";
 import { ApiError, lookupPublicTicket } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
-import type { PublicTicketView } from "@/lib/types";
+import type { PublicTicketView, TicketStatus } from "@/lib/types";
 import { StatusBadge } from "./Badges";
 
 interface CustomerLookupFormProps {
   initialTicketNo?: string;
   initialEmail?: string;
+}
+
+const LOOKUP_STAGES: readonly {
+  status: TicketStatus;
+  label: string;
+  hint: string;
+}[] = [
+  {
+    status: "待处理",
+    label: "待处理",
+    hint: "工单已受理，等待工作人员接入",
+  },
+  {
+    status: "处理中",
+    label: "处理中",
+    hint: "工作人员正在核查问题与跟进",
+  },
+  {
+    status: "已解决",
+    label: "已解决",
+    hint: "已完成核查并给出处理回复",
+  },
+];
+
+function resolveStageIndex(status: TicketStatus): number {
+  const index = LOOKUP_STAGES.findIndex((stage) => stage.status === status);
+  return index >= 0 ? index : 0;
 }
 
 export function CustomerLookupForm({
@@ -65,7 +92,7 @@ export function CustomerLookupForm({
         <div className="border-b border-hairline pb-5">
           <h2 className="text-lg font-semibold text-ink-primary">查询工单进度</h2>
           <p className="mt-1 text-sm text-ink-secondary">
-            请输入工单编号与提交时填写的联系邮箱进行双因子核验查询。
+            请输入工单编号与提交时填写的联系邮箱，随时查看处理进展与官方回复。
           </p>
         </div>
 
@@ -188,6 +215,92 @@ export function CustomerLookupForm({
               {ticket.description}
             </p>
           </div>
+
+          {(() => {
+            const activeStageIndex = resolveStageIndex(ticket.status);
+            const isResolved = ticket.status === "已解决";
+            return (
+              <div
+                aria-label="工单处理进度"
+                className="mt-6 rounded-xl border border-hairline bg-porcelain p-4 sm:p-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-medium uppercase tracking-wider text-ink-muted">
+                    处理进度
+                  </h4>
+                  <span className="text-xs font-medium text-celadon">
+                    当前阶段：{LOOKUP_STAGES[activeStageIndex].label}
+                  </span>
+                </div>
+
+                <ol className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+                  {LOOKUP_STAGES.map((stage, index) => {
+                    const isCompleted =
+                      index < activeStageIndex ||
+                      (isResolved && index === activeStageIndex);
+                    const isCurrent = index === activeStageIndex;
+
+                    return (
+                      <li
+                        key={stage.status}
+                        aria-current={isCurrent ? "step" : undefined}
+                        className={`relative rounded-lg border px-3.5 py-3 transition-colors ${
+                          isCurrent
+                            ? "border-celadon bg-white shadow-card"
+                            : isCompleted
+                              ? "border-celadon-ring bg-celadon-wash/50"
+                              : "border-hairline/80 bg-white/60"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                              isCompleted
+                                ? "bg-celadon text-white"
+                                : isCurrent
+                                  ? "border-2 border-celadon bg-celadon-wash text-celadon"
+                                  : "border border-hairline bg-stonewash text-ink-muted"
+                            }`}
+                          >
+                            {isCompleted ? (
+                              <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
+                            ) : (
+                              <span>{index + 1}</span>
+                            )}
+                          </span>
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className={`text-sm font-medium ${
+                                isCurrent || isCompleted
+                                  ? "text-ink-primary"
+                                  : "text-ink-muted"
+                              }`}
+                            >
+                              {stage.label}
+                            </span>
+                            {isCurrent && (
+                              <span className="rounded-full bg-celadon-wash px-2 py-0.5 text-[11px] font-medium text-celadon">
+                                {isResolved ? "已完成" : "进行中"}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <p
+                          className={`mt-1.5 pl-8 text-xs leading-relaxed ${
+                            isCurrent || isCompleted
+                              ? "text-ink-secondary"
+                              : "text-ink-muted"
+                          }`}
+                        >
+                          {stage.hint}
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
+            );
+          })()}
 
           <div className="mt-6">
             <h4 className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-ink-muted">

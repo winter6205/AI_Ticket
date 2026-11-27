@@ -1,15 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { WalkthroughEvidence } from "@/components/WalkthroughEvidence";
-import { usePublicConfig } from "@/lib/usePublicConfig";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
   BadgeCheck,
-  BellRing,
   CheckCircle2,
   Eye,
   Loader2,
@@ -18,13 +15,16 @@ import {
   RefreshCw,
   Save,
   Sparkles,
+  Wand2,
 } from "lucide-react";
+import { AiTriagePipeline } from "@/components/AiTriagePipeline";
 import {
   AnalysisBadge,
   NotificationBadge,
   PriorityBadge,
   StatusBadge,
 } from "@/components/Badges";
+import { FeishuAlertPanel } from "@/components/FeishuAlertPanel";
 import { TicketAuditTimeline } from "@/components/TicketAuditTimeline";
 import { UnknownRetryModal } from "@/components/UnknownRetryModal";
 import { adminErrorMessage, isUnauthorized } from "@/lib/adminErrors";
@@ -42,6 +42,7 @@ import type {
   PatchTicketPayload,
   TicketStatus,
 } from "@/lib/types";
+import { usePublicConfig } from "@/lib/usePublicConfig";
 
 export default function AdminTicketDetailPage() {
   const mode = usePublicConfig();
@@ -63,6 +64,7 @@ export default function AdminTicketDetailPage() {
   const [departmentInput, setDepartmentInput] = useState("");
   const [assigneeInput, setAssigneeInput] = useState("");
   const [publicReplyInput, setPublicReplyInput] = useState("");
+  const [draftAdoptedNotice, setDraftAdoptedNotice] = useState(false);
 
   const [isSavingStatus, setIsSavingStatus] = useState(false);
   const [isSavingRouting, setIsSavingRouting] = useState(false);
@@ -71,6 +73,8 @@ export default function AdminTicketDetailPage() {
   const [isRetryingNotify, setIsRetryingNotify] = useState(false);
   const [unknownModalOpen, setUnknownModalOpen] = useState(false);
   const [isRedirectingToLogin, setIsRedirectingToLogin] = useState(false);
+  const [receiverRefreshToken, setReceiverRefreshToken] = useState(0);
+  const [receiverCount, setReceiverCount] = useState<number | null>(null);
 
   const redirectToLogin = useCallback(() => {
     setIsRedirectingToLogin(true);
@@ -85,6 +89,7 @@ export default function AdminTicketDetailPage() {
     setDepartmentInput(next.department_id ?? "");
     setAssigneeInput(next.assignee_name ?? "");
     setPublicReplyInput(next.public_reply ?? "");
+    setDraftAdoptedNotice(false);
   }, []);
 
   const loadDetail = useCallback(async () => {
@@ -101,6 +106,7 @@ export default function AdminTicketDetailPage() {
       ]);
       syncFormState(ticketData);
       setDepartments(deptList);
+      setReceiverRefreshToken((prev) => prev + 1);
     } catch (err) {
       if (isUnauthorized(err)) {
         redirectToLogin();
@@ -117,7 +123,7 @@ export default function AdminTicketDetailPage() {
   }, [loadDetail]);
 
   async function handleSaveStatus() {
-    if (!detail || isSavingStatus) return;
+    if (!detail || isSavingStatus || isSavingReply) return;
     setIsSavingStatus(true);
     setActionBanner(null);
     try {
@@ -125,7 +131,10 @@ export default function AdminTicketDetailPage() {
         status: statusInput,
       });
       syncFormState(updated);
-      setActionBanner({ type: "success", text: `处理状态已更新为「${updated.status}」。` });
+      setActionBanner({
+        type: "success",
+        text: `处理状态已更新为「${updated.status}」。`,
+      });
     } catch (err) {
       if (isUnauthorized(err)) {
         redirectToLogin();
@@ -163,7 +172,10 @@ export default function AdminTicketDetailPage() {
     try {
       const updated = await patchAdminTicket(detail.ticket_no, payload);
       syncFormState(updated);
-      setActionBanner({ type: "success", text: "部门与负责人改派已保存（未重复触发通知）。" });
+      setActionBanner({
+        type: "success",
+        text: "部门与负责人改派已保存（未重复触发通知）。",
+      });
     } catch (err) {
       if (isUnauthorized(err)) {
         redirectToLogin();
@@ -185,18 +197,29 @@ export default function AdminTicketDetailPage() {
     }
   }
 
+  function handleAdoptAiDraft() {
+    if (!detail?.ai_suggestion) return;
+    setPublicReplyInput(detail.ai_suggestion);
+    setDraftAdoptedNotice(true);
+  }
+
   async function handleSavePublicReply() {
-    if (!detail || isSavingReply) return;
+    if (!detail || isSavingReply || isSavingStatus) return;
     setIsSavingReply(true);
     setActionBanner(null);
+    const shouldSyncStatus = statusInput !== detail.status;
+    const payload: PatchTicketPayload = shouldSyncStatus
+      ? { public_reply: publicReplyInput, status: statusInput }
+      : { public_reply: publicReplyInput };
+
     try {
-      const updated = await patchAdminTicket(detail.ticket_no, {
-        public_reply: publicReplyInput,
-      });
+      const updated = await patchAdminTicket(detail.ticket_no, payload);
       syncFormState(updated);
       setActionBanner({
         type: "success",
-        text: "公开回复已发布，客户查询接口已即时生效。",
+        text: shouldSyncStatus
+          ? `公开回复已发布，并将处理状态同步为「${updated.status}」。`
+          : "公开回复已发布，客户查询接口已即时生效。",
       });
     } catch (err) {
       if (isUnauthorized(err)) {
@@ -219,13 +242,17 @@ export default function AdminTicketDetailPage() {
     try {
       const updated = await reanalyzeAdminTicket(detail.ticket_no);
       syncFormState(updated);
+      setReceiverRefreshToken((prev) => prev + 1);
       if (updated.analysis_status === "FAILED") {
         setActionBanner({
           type: "error",
           text: `重新分析未能完成：${updated.analysis_error ?? "模型或工具调用异常"}（已保留原有生效快照）。`,
         });
       } else {
-        setActionBanner({ type: "success", text: "已完成新一轮 AI 分析与快照更新。" });
+        setActionBanner({
+          type: "success",
+          text: "已完成新一轮 AI 分析与快照更新。",
+        });
       }
     } catch (err) {
       if (isUnauthorized(err)) {
@@ -255,6 +282,7 @@ export default function AdminTicketDetailPage() {
         expected_attempt_id: expectedAttemptId,
       });
       syncFormState(updated);
+      setReceiverRefreshToken((prev) => prev + 1);
       setUnknownModalOpen(false);
       if (updated.notification_status === "SENT") {
         setActionBanner({
@@ -330,6 +358,15 @@ export default function AdminTicketDetailPage() {
     detail.current_notification_attempt_id ??
     detail.notification_attempts[0]?.id ??
     null;
+  const hasAdoptableSuggestion = Boolean(detail.ai_suggestion?.trim());
+  const replyWillSyncStatus = statusInput !== detail.status;
+  const replySubmitLabel = replyWillSyncStatus
+    ? detail.public_reply
+      ? `更新回复并同步为「${statusInput}」`
+      : `发布回复并同步为「${statusInput}」`
+    : detail.public_reply
+      ? "更新公开回复"
+      : "发布公开回复";
 
   return (
     <div className="space-y-6">
@@ -431,7 +468,9 @@ export default function AdminTicketDetailPage() {
               </div>
               <div className="rounded-lg border border-hairline/70 bg-porcelain px-3.5 py-2.5">
                 <dt className="text-xs text-ink-muted">联系邮箱</dt>
-                <dd className="mt-0.5 text-ink-primary">{detail.customer_email}</dd>
+                <dd className="mt-0.5 text-ink-primary">
+                  {detail.customer_email}
+                </dd>
               </div>
               <div className="rounded-lg border border-hairline/70 bg-porcelain px-3.5 py-2.5">
                 <dt className="text-xs text-ink-muted">创建时间</dt>
@@ -447,49 +486,52 @@ export default function AdminTicketDetailPage() {
               </div>
             </dl>
 
-            {mode === "enterprise" && <div
-              className={`mt-4 rounded-xl border p-4 ${
-                detail.verified_email
-                  ? "border-[#CBE0D5] bg-[#EDF4F0]/60"
-                  : "border-[#EADAB7] bg-[#FAF4E6]"
-              }`}
-            >
-              <div className="flex items-start gap-2.5">
-                {detail.verified_email ? (
-                  <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#3B6757]" />
-                ) : (
-                  <MailWarning className="mt-0.5 h-4 w-4 shrink-0 text-[#8B641E]" />
-                )}
-                <div className="text-xs leading-relaxed text-ink-secondary">
-                  <div
-                    className={`font-medium ${
-                      detail.verified_email ? "text-[#3B6757]" : "text-[#8B641E]"
-                    }`}
-                  >
-                    {detail.verified_email
-                      ? "邮箱所有权已验证"
-                      : "邮箱所有权未验证"}
-                  </div>
+            {mode === "enterprise" && (
+              <div
+                className={`mt-4 rounded-xl border p-4 ${
+                  detail.verified_email
+                    ? "border-[#CBE0D5] bg-[#EDF4F0]/60"
+                    : "border-[#EADAB7] bg-[#FAF4E6]"
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
                   {detail.verified_email ? (
-                    <p className="mt-1">
-                      已验证邮箱：
-                      <span className="font-medium text-ink-primary">
-                        {detail.verified_email}
-                      </span>
-                      {detail.email_verified_at
-                        ? ` · 验证时间：${formatDateTime(detail.email_verified_at)}`
-                        : ""}
-                    </p>
+                    <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#3B6757]" />
                   ) : (
-                    <p className="mt-1">
-                      客户尚未通过验证邮件确认邮箱所有权。重新分析无法读取该工单的订单与支付事实；请客户在提交邮箱中完成验证后再触发分析。
-                    </p>
+                    <MailWarning className="mt-0.5 h-4 w-4 shrink-0 text-[#8B641E]" />
                   )}
+                  <div className="text-xs leading-relaxed text-ink-secondary">
+                    <div
+                      className={`font-medium ${
+                        detail.verified_email
+                          ? "text-[#3B6757]"
+                          : "text-[#8B641E]"
+                      }`}
+                    >
+                      {detail.verified_email
+                        ? "邮箱所有权已验证"
+                        : "邮箱所有权未验证"}
+                    </div>
+                    {detail.verified_email ? (
+                      <p className="mt-1">
+                        已验证邮箱：
+                        <span className="font-medium text-ink-primary">
+                          {detail.verified_email}
+                        </span>
+                        {detail.email_verified_at
+                          ? ` · 验证时间：${formatDateTime(detail.email_verified_at)}`
+                          : ""}
+                      </p>
+                    ) : (
+                      <p className="mt-1">
+                        客户尚未通过验证邮件确认邮箱所有权。重新分析无法读取该工单的订单与支付事实；请客户在提交邮箱中完成验证后再触发分析。
+                      </p>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
-            }
             <div className="mt-4 rounded-xl border border-hairline bg-stonewash/50 p-4">
               <div className="text-xs font-medium uppercase tracking-wider text-ink-secondary">
                 订单号解析溯源（Order Provenance）
@@ -531,14 +573,22 @@ export default function AdminTicketDetailPage() {
             </div>
 
             <div className="mt-4">
-              <div className="text-xs font-medium text-ink-muted">原始问题描述</div>
+              <div className="text-xs font-medium text-ink-muted">
+                原始问题描述
+              </div>
               <p className="mt-1.5 whitespace-pre-wrap rounded-xl border border-hairline bg-porcelain p-4 text-sm leading-relaxed text-ink-primary">
                 {detail.description}
               </p>
             </div>
           </section>
 
-          <WalkthroughEvidence detail={detail} />
+          <AiTriagePipeline
+            detail={detail}
+            variant="full"
+            isRunning={isAnalysisRunning}
+            receiverCount={mode === "demo" ? receiverCount : null}
+          />
+
           <section
             aria-label="当前生效 AI 研判快照"
             className="editorial-card border-hairline bg-stonewash/30 p-6"
@@ -598,19 +648,105 @@ export default function AdminTicketDetailPage() {
               处置操作台
             </h2>
 
-            <div className="mt-4 space-y-4">
+            <div className="mt-4 space-y-5">
               <div>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-celadon">
+                    <Eye className="h-3.5 w-3.5" />
+                    <span>对外公开回复 · 客户可见</span>
+                  </span>
+                  {detail.public_reply_at && (
+                    <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                      发布于 {formatDateTime(detail.public_reply_at)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={handleAdoptAiDraft}
+                    disabled={!hasAdoptableSuggestion}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-celadon-ring bg-celadon-wash/70 px-3 py-1.5 text-xs font-medium text-celadon transition-colors hover:bg-celadon-wash disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Wand2 className="h-3.5 w-3.5" />
+                    <span>参考 AI 建议生成回复草稿</span>
+                  </button>
+                  {!hasAdoptableSuggestion && (
+                    <span className="text-[11px] text-ink-muted">
+                      暂无可引用的 AI 建议
+                    </span>
+                  )}
+                </div>
+
+                {draftAdoptedNotice && (
+                  <p
+                    role="status"
+                    className="mb-2 rounded-lg border border-[#CBE0D5] bg-[#EDF4F0]/75 px-3 py-1.5 text-xs text-[#3B6757]"
+                  >
+                    已将内部 AI 建议填入编辑框，请按需修改后再面向客户发布。
+                  </p>
+                )}
+
+                <textarea
+                  rows={5}
+                  value={publicReplyInput}
+                  onChange={(e) => setPublicReplyInput(e.target.value)}
+                  placeholder="撰写面向客户的公开处理回复（保存后客户查询页面立即可见）…"
+                  className="editorial-input resize-y border-celadon-ring/80 bg-celadon-wash/25 leading-relaxed"
+                />
+
+                <div className="mt-2.5 flex flex-col gap-2 rounded-lg border border-hairline bg-porcelain/70 p-2.5 sm:flex-row sm:items-center sm:justify-between">
+                  <label
+                    htmlFor="reply_sync_status"
+                    className="shrink-0 text-xs text-ink-secondary"
+                  >
+                    发布时同步状态
+                  </label>
+                  <select
+                    id="reply_sync_status"
+                    aria-label="发布回复同步状态"
+                    value={statusInput}
+                    onChange={(e) =>
+                      setStatusInput(e.target.value as TicketStatus)
+                    }
+                    className="editorial-select flex-1 py-1.5 text-xs"
+                  >
+                    <option value="待处理">待处理</option>
+                    <option value="处理中">处理中</option>
+                    <option value="已解决">已解决</option>
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSavePublicReply}
+                  disabled={isSavingReply || isSavingStatus}
+                  className="btn-primary mt-2.5 w-full"
+                >
+                  {isSavingReply ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Save className="h-4 w-4" />
+                  )}
+                  <span>{replySubmitLabel}</span>
+                </button>
+              </div>
+
+              <div className="border-t border-hairline pt-4">
                 <label
                   htmlFor="detail_status"
                   className="mb-1.5 block text-xs font-medium text-ink-secondary"
                 >
-                  处理状态（支持双向修正）
+                  仅调整处理状态（不修改公开回复，支持双向修正）
                 </label>
                 <div className="flex gap-2">
                   <select
                     id="detail_status"
                     value={statusInput}
-                    onChange={(e) => setStatusInput(e.target.value as TicketStatus)}
+                    onChange={(e) =>
+                      setStatusInput(e.target.value as TicketStatus)
+                    }
                     className="editorial-select flex-1"
                   >
                     <option value="待处理">待处理</option>
@@ -620,7 +756,7 @@ export default function AdminTicketDetailPage() {
                   <button
                     type="button"
                     onClick={handleSaveStatus}
-                    disabled={isSavingStatus}
+                    disabled={isSavingStatus || isSavingReply}
                     className="btn-secondary"
                   >
                     {isSavingStatus ? (
@@ -711,103 +847,18 @@ export default function AdminTicketDetailPage() {
                   </button>
                 </div>
               </div>
-
-              <div className="border-t border-hairline pt-4">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-celadon">
-                    <Eye className="h-3.5 w-3.5" />
-                    <span>对外公开回复 · 客户可见</span>
-                  </span>
-                  {detail.public_reply_at && (
-                    <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-                      发布于 {formatDateTime(detail.public_reply_at)}
-                    </span>
-                  )}
-                </div>
-
-                <textarea
-                  rows={4}
-                  value={publicReplyInput}
-                  onChange={(e) => setPublicReplyInput(e.target.value)}
-                  placeholder="撰写面向客户的公开处理回复（保存后客户查询页面立即可见）…"
-                  className="editorial-input resize-y border-celadon-ring/80 bg-celadon-wash/25 leading-relaxed"
-                />
-                <button
-                  type="button"
-                  onClick={handleSavePublicReply}
-                  disabled={isSavingReply}
-                  className="btn-primary mt-2.5 w-full"
-                >
-                  {isSavingReply ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Save className="h-4 w-4" />
-                  )}
-                  <span>{detail.public_reply ? "更新公开回复" : "发布公开回复"}</span>
-                </button>
-              </div>
             </div>
           </section>
 
-          <section aria-label="紧急通知控制" className="editorial-card p-6">
-            <div className="flex items-center justify-between border-b border-hairline pb-3">
-              <div className="flex items-center gap-2">
-                <BellRing className="h-4 w-4 text-celadon" />
-                <h2 className="text-base font-semibold text-ink-primary">
-                  高优告警投递控制
-                </h2>
-              </div>
-              <NotificationBadge status={detail.notification_status} />
-            </div>
-
-            <div className="mt-4 space-y-3 text-xs leading-relaxed text-ink-secondary">
-              {detail.notification_error && (
-                <div className="rounded-lg border border-[#EED0CB] bg-[#FBF0EE] px-3 py-2 text-[#9B3B33]">
-                  最近报错：{detail.notification_error}
-                </div>
-              )}
-
-              {detail.notification_status === "SENT" ? (
-                <div className="flex items-center gap-2 rounded-lg border border-[#CBE0D5] bg-[#EDF4F0] px-3.5 py-2.5 font-medium text-[#3B6757]">
-                  <Lock className="h-3.5 w-3.5 shrink-0" />
-                  <span>已确认送达，已永久锁定（系统严格禁止重复发送）。</span>
-                </div>
-              ) : (
-                <p>
-                  {detail.ai_priority !== "高"
-                    ? "当前工单非高优先级，不触发紧急告警重发。"
-                    : detail.notification_status === "UNKNOWN"
-                      ? "状态未知：请先核对飞书接收端是否已收到该消息，再决定是否手动单次补发。"
-                      : detail.notification_status === "FAILED"
-                        ? "已明确未送达（FAILED），可点击下方按钮发起单次人工重发。"
-                        : "当前通知状态不支持手动重试。"}
-                </p>
-              )}
-
-              <button
-                type="button"
-                onClick={handleClickRetryNotification}
-                disabled={!canRetryNotification || isRetryingNotify}
-                className="btn-secondary w-full"
-              >
-                {isRetryingNotify ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>正在发送…</span>
-                  </>
-                ) : (
-                  <>
-                    <BellRing className="h-4 w-4" />
-                    <span>
-                      {detail.notification_status === "UNKNOWN"
-                        ? "核对后重试通知"
-                        : "手动重试通知"}
-                    </span>
-                  </>
-                )}
-              </button>
-            </div>
-          </section>
+          <FeishuAlertPanel
+            detail={detail}
+            mode={mode}
+            canRetry={canRetryNotification}
+            isRetrying={isRetryingNotify}
+            onClickRetry={handleClickRetryNotification}
+            refreshToken={receiverRefreshToken}
+            onReceiverCountChange={setReceiverCount}
+          />
         </div>
       </div>
 

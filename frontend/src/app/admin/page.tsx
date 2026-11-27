@@ -3,11 +3,22 @@
 import Link from "next/link";
 import { usePublicConfig } from "@/lib/usePublicConfig";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, RefreshCw, RotateCcw, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowUpRight,
+  Flame,
+  GitCompareArrows,
+  Layers,
+  RefreshCw,
+  RotateCcw,
+  Search,
+} from "lucide-react";
 import { AdminKpiStrip } from "@/components/AdminKpiStrip";
 import { AdminTicketTable } from "@/components/AdminTicketTable";
 import { adminErrorMessage, isUnauthorized } from "@/lib/adminErrors";
+import { type AdminQueueTab, filterItemsByQueue } from "@/lib/adminQueue";
 import { fetchAdminTickets, fetchDepartments } from "@/lib/api";
 import type {
   AdminTicketFilters,
@@ -15,6 +26,32 @@ import type {
   AdminTicketListItem,
   Department,
 } from "@/lib/types";
+
+const QUEUE_TABS: Array<{
+  id: AdminQueueTab;
+  label: string;
+  description: string;
+  icon: typeof Layers;
+}> = [
+  {
+    id: "all",
+    label: "全部工单",
+    description: "查看当前筛选条件下的全部工单",
+    icon: Layers,
+  },
+  {
+    id: "urgent",
+    label: "高优急件",
+    description: "聚焦 AI 判定为高优先级的紧急工单",
+    icon: Flame,
+  },
+  {
+    id: "attention",
+    label: "需人工介入",
+    description: "包含分析失败或告警投递异常的工单",
+    icon: AlertTriangle,
+  },
+];
 
 export default function AdminDashboardPage() {
   const mode = usePublicConfig();
@@ -28,6 +65,7 @@ export default function AdminDashboardPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [queueTab, setQueueTab] = useState<AdminQueueTab>("all");
   const [status, setStatus] = useState("");
   const [priority, setPriority] = useState("");
   const [departmentId, setDepartmentId] = useState("");
@@ -82,12 +120,32 @@ export default function AdminDashboardPage() {
     });
   }, [status, priority, departmentId, analysisStatus, appliedQuery, loadTickets]);
 
+  function handleQueueTabChange(nextTab: AdminQueueTab) {
+    if (nextTab === "urgent") {
+      setQueueTab("urgent");
+      setPriority("高");
+      return;
+    }
+    if (queueTab === "urgent" && priority === "高") {
+      setPriority("");
+    }
+    setQueueTab(nextTab);
+  }
+
+  function handlePriorityChange(nextPriority: string) {
+    setPriority(nextPriority);
+    if (queueTab === "urgent" && nextPriority !== "高") {
+      setQueueTab("all");
+    }
+  }
+
   function handleSearchSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setAppliedQuery(searchInput.trim());
   }
 
   function handleResetFilters() {
+    setQueueTab("all");
     setStatus("");
     setPriority("");
     setDepartmentId("");
@@ -96,8 +154,18 @@ export default function AdminDashboardPage() {
     setAppliedQuery("");
   }
 
+  const visibleItems = useMemo(
+    () => filterItemsByQueue(items, queueTab),
+    [items, queueTab],
+  );
+
   const hasActiveFilters = Boolean(
-    status || priority || departmentId || analysisStatus || appliedQuery,
+    status ||
+      priority ||
+      departmentId ||
+      analysisStatus ||
+      appliedQuery ||
+      queueTab !== "all",
   );
 
   return (
@@ -115,30 +183,96 @@ export default function AdminDashboardPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() =>
-            loadTickets({
-              status,
-              priority,
-              department_id: departmentId,
-              analysis_status: analysisStatus,
-              q: appliedQuery,
-            })
-          }
-          disabled={isLoading}
-          className="btn-secondary"
-        >
-          <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
-          <span>刷新数据</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {recent && (
+            <Link
+              href={`/admin/tickets/${encodeURIComponent(recent)}`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBE0D5] bg-[#EDF4F0] px-3 py-2 text-xs font-medium text-[#3B6757] transition-colors hover:bg-[#E1EDE7] focus:outline-none focus:ring-2 focus:ring-celadon-ring"
+              title="查看本标签页最近提交的工单"
+            >
+              <span>最近提交</span>
+              <span className="font-mono font-semibold">{recent}</span>
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </Link>
+          )}
+          {mode === "demo" && (
+            <Link className="btn-secondary" href="/admin/compare">
+              <GitCompareArrows className="h-4 w-4 text-celadon" />
+              <span>对比两张订单</span>
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              loadTickets({
+                status,
+                priority,
+                department_id: departmentId,
+                analysis_status: analysisStatus,
+                q: appliedQuery,
+              })
+            }
+            disabled={isLoading}
+            className="btn-secondary"
+          >
+            <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
+            <span>刷新数据</span>
+          </button>
+        </div>
       </div>
 
-      {recent && <p>本标签页最近提交：<Link className="text-celadon underline" href={`/admin/tickets/${encodeURIComponent(recent)}`}>{recent}</Link></p>}
-      {mode === "demo" && <Link className="btn-secondary" href="/admin/compare">对比两张订单</Link>}
       <AdminKpiStrip kpi={kpi} />
 
-      <section aria-label="工单筛选栏" className="editorial-card p-4 sm:p-5">
+      <section aria-label="工单筛选栏" className="editorial-card space-y-4 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline/80 pb-3.5">
+          <div
+            role="tablist"
+            aria-label="工单队列视图"
+            className="inline-flex flex-wrap items-center gap-1.5 rounded-lg bg-porcelain p-1"
+          >
+            {QUEUE_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isSelected = queueTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => handleQueueTabChange(tab.id)}
+                  title={tab.description}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-celadon-ring ${
+                    isSelected
+                      ? "bg-white text-ink-primary shadow-sm ring-1 ring-hairline"
+                      : "text-ink-secondary hover:text-ink-primary"
+                  }`}
+                >
+                  <Icon
+                    className={`h-3.5 w-3.5 ${
+                      isSelected
+                        ? tab.id === "urgent"
+                          ? "text-[#9B3B33]"
+                          : tab.id === "attention"
+                            ? "text-[#8B641E]"
+                            : "text-celadon"
+                        : "text-ink-muted"
+                    }`}
+                  />
+                  <span>{tab.label}</span>
+                  {isSelected && !isLoading && (
+                    <span className="rounded-full bg-stonewash px-1.5 py-0.5 text-[11px] font-semibold text-ink-secondary tabular-nums">
+                      {visibleItems.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-xs text-ink-muted">
+            {QUEUE_TABS.find((tab) => tab.id === queueTab)?.description}
+          </p>
+        </div>
+
         <form
           onSubmit={handleSearchSubmit}
           className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6"
@@ -158,7 +292,7 @@ export default function AdminDashboardPage() {
           <select
             aria-label="按优先级筛选"
             value={priority}
-            onChange={(e) => setPriority(e.target.value)}
+            onChange={(e) => handlePriorityChange(e.target.value)}
             className="editorial-select"
           >
             <option value="">全部优先级</option>
@@ -188,9 +322,9 @@ export default function AdminDashboardPage() {
             className="editorial-select"
           >
             <option value="">全部分析状态</option>
-            <option value="SUCCEEDED">SUCCEEDED（成功）</option>
-            <option value="FAILED">FAILED（失败）</option>
-            <option value="PENDING">PENDING（待分析）</option>
+            <option value="SUCCEEDED">分析完成</option>
+            <option value="FAILED">分析失败</option>
+            <option value="PENDING">待分析</option>
           </select>
 
           <div className="flex gap-2 sm:col-span-2">
@@ -232,7 +366,7 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      <AdminTicketTable items={items} isLoading={isLoading} />
+      <AdminTicketTable items={visibleItems} isLoading={isLoading} />
     </div>
   );
 }

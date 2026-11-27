@@ -1,11 +1,32 @@
 "use client";
 
 import { useState } from "react";
-import { FilePlus2, SearchCheck } from "lucide-react";
+import { CheckCircle2, FilePlus2, GitFork, SearchCheck } from "lucide-react";
 import { CustomerLookupForm } from "@/components/CustomerLookupForm";
 import { CustomerSubmitForm } from "@/components/CustomerSubmitForm";
 
 type PortalTab = "submit" | "lookup";
+
+const SERVICE_STEPS = [
+  {
+    step: "1",
+    title: "提交问题",
+    detail: "选择问题类型并填写描述，如有相关订单可一并填写单号。",
+    Icon: FilePlus2,
+  },
+  {
+    step: "2",
+    title: "智能分流与核查",
+    detail: "系统自动识别问题并核查订单状态，快速分派至对应处理团队。",
+    Icon: GitFork,
+  },
+  {
+    step: "3",
+    title: "查看进度与回复",
+    detail: "凭工单编号与联系邮箱随时追踪处理阶段及官方回复。",
+    Icon: CheckCircle2,
+  },
+] as const;
 
 export default function CustomerPortalPage() {
   const [activeTab, setActiveTab] = useState<PortalTab>("submit");
@@ -19,7 +40,7 @@ export default function CustomerPortalPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-8">
+    <div className="mx-auto max-w-3xl space-y-6">
       <section className="space-y-2 text-center sm:text-left">
         <p className="text-xs font-medium uppercase tracking-[0.16em] text-celadon">
           Customer Service Portal
@@ -28,8 +49,32 @@ export default function CustomerPortalPage() {
           客户服务中心
         </h1>
         <p className="text-sm leading-relaxed text-ink-secondary">
-          免登录提交问题或凭工单编号与邮箱查询最新进展与处理回复。
+          免登录提交问题，或凭工单编号与邮箱随时查看处理进度与官方回复。
         </p>
+      </section>
+
+      <section aria-label="服务流程说明" className="editorial-card bg-porcelain/70 p-4 sm:p-5">
+        <ol className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+          {SERVICE_STEPS.map(({ step, title, detail, Icon }) => (
+            <li
+              key={step}
+              className="flex items-start gap-3 rounded-lg border border-hairline/80 bg-white px-3.5 py-3"
+            >
+              <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-celadon-wash text-xs font-semibold text-celadon">
+                {step}
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-sm font-medium text-ink-primary">
+                  <Icon className="h-3.5 w-3.5 shrink-0 text-celadon" strokeWidth={1.8} />
+                  <span>{title}</span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                  {detail}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ol>
       </section>
 
       <div
