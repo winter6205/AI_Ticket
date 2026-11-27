@@ -1,53 +1,81 @@
-# AI_Ticket
+# AI Ticket
 
-AI-assisted ticket intake, triage, routing, and urgent notifications.
+AI Ticket is a single-host support workbench. A customer submits a request and receives a ticket number. The system checks order and payment evidence, routes the ticket to a department, and alerts staff when the case is urgent. An operator reviews the evidence, publishes a reply, and updates the status. The customer can look up both from the same portal.
+
+The demo uses sandbox data. Order A1002 has two successful ¥299 charges and qualifies for an urgent after-sales alert. A1001 has one successful ¥199 charge and stays at medium priority for manual verification when the customer reports a duplicate charge.
+
+## How it works
+
+1. **Intake.** Next.js collects the request. FastAPI persists an idempotent receipt in SQLite before calling the model.
+2. **Triage.** An OpenAI-compatible model runs inside a LangGraph workflow. The read-only `query_order` and `query_payment` tools verify the resolved order. The backend validates the model's claims before applying priority and department routing.
+3. **Delivery.** A high-priority ticket moves from `NONE` to `SENDING`, then to `SENT`, `FAILED`, or `UNKNOWN`. Confirmed delivery (`SENT`) is terminal. Proven rejection (`FAILED`) allows a manual retry. Ambiguous delivery (`UNKNOWN`) requires the operator to check the receiver and explicitly confirm before retrying. On startup an interrupted send becomes `UNKNOWN`.
+4. **Disposition.** The workbench displays the triage pipeline, tool evidence, delivery attempts, and audit history. Operators can stream a new analysis over SSE, review the suggested reply, and publish a customer-facing update.
+
+See the [architecture decisions](docs/architecture/AI_Ticket_System_ADRs_v1.1.md) and [workbench specification](docs/specs/interactive-triage-workbench.md).
 
 ## Quickstart
 
-1. Copy `.env.example` to `.env` and configure model credentials (such as `MODEL_API_KEY`; defaults target DeepSeek `deepseek-flash` and the internal `feishu-mock` webhook).
-2. Build and start the core stack (`web`, `backend`, and `feishu-mock` bound to loopback):
+Install Docker with Compose v2, then create the local environment file from the repository root.
+
+```bash
+cp .env.example .env
+```
+
+| Setting | Value |
+| --- | --- |
+| `MODEL_BASE_URL` | `https://api.deepseek.com` for DeepSeek, or the base URL of a tool-capable OpenAI-compatible provider |
+| `MODEL_API_KEY` | Set your provider key in the local `.env` |
+| `MODEL_NAME` | `deepseek-flash` for the verified DeepSeek workflow |
+| `FEISHU_WEBHOOK_URL` | `http://feishu-mock:9000/webhook` for the local simulator |
+| `ANALYSIS_DEADLINE_SECONDS` | Optional analysis budget, 20 seconds by default |
+| `NOTIFICATION_DEADLINE_SECONDS` | Optional webhook budget, 6.0 seconds by default and at most 10 seconds |
 
 ```bash
 docker compose up --build
 ```
 
-Services exposed on loopback:
-- Web UI and same-origin proxy: `http://127.0.0.1:3000`
-- Backend API (debug): `http://127.0.0.1:8000`
-- Feishu notification simulator: `http://127.0.0.1:9000`
+End-to-end model runs were verified with DeepSeek `deepseek-flash` over its OpenAI-compatible API. The backend container maps `host.docker.internal` to the host gateway for local model runtimes. For a host Ollama server, use `http://host.docker.internal:11434/v1` and a tool-capable model. Live host Ollama compatibility remains unverified.
 
-### Observability Profile
+| Entry point | Purpose |
+| --- | --- |
+| [Customer portal](http://127.0.0.1:3000/) | Submit a ticket and look it up |
+| [Admin workbench](http://127.0.0.1:3000/admin) | Review, route, and resolve tickets |
+| [Demo comparison](http://127.0.0.1:3000/admin/compare) | Compare A1002 and A1001 using sandbox payment evidence |
+| [Backend debug](http://127.0.0.1:8000) | FastAPI service, with the API explorer at [`/docs`](http://127.0.0.1:8000/docs) |
+| [Feishu simulator](http://127.0.0.1:9000) | Receive alerts with `POST /webhook`, inspect them with `GET /messages`, and set `ok`, `fail`, or `timeout` with `POST /mode` |
 
-To build the backend with optional OpenTelemetry/OpenInference instrumentation and launch Phoenix on `http://127.0.0.1:6006`:
-
-```bash
-BACKEND_BUILD_TARGET=observability ENABLE_TRACING=true OTEL_EXPORTER_OTLP_ENDPOINT=http://phoenix:6006/v1/traces docker compose --profile observability up --build -d
-```
-
-### Enterprise Pilot
-
-Staff OIDC sign-in and customer mailbox verification are available as an optional profile;
-the default demo above is unchanged. See [Enterprise access](docs/enterprise-access.md) for
-OIDC client registration, staff group mapping, and verification mail settings. Start the
-pilot with its separate `enterprise_ticket_data` volume:
+In the customer portal, open **查询工单进度** and enter the receipt's `ticket_no` and the submitted email. A wrong email returns HTTP 404. The public response exposes exactly eight fields: `ticket_no`, `customer_name`, `description`, `order_id`, `status`, `public_reply`, `created_at`, and `updated_at`. AI results and internal traces are visible in the workbench.
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.enterprise.yml up --build
+# Restart with the existing SQLite data
+docker compose down && docker compose up
+
+# Delete ticket_data and start with empty tickets and fresh sandbox fixtures
+docker compose down -v && docker compose up --build
 ```
 
-### Stopping the Stack
+The `ticket_data` volume stores tickets, analysis, and delivery history. Restarting the Feishu simulator clears its in-memory `/messages` inbox and resets its mode to `ok`. If base-image pulls time out against `registry-1.docker.io`, configure a trusted Docker Hub registry mirror in the Docker daemon settings.
 
-Stop containers while preserving the `ticket_data` SQLite volume (omit `-v`):
+## Automated verification
 
-```bash
-docker compose --profile observability down
-```
+Coverage includes terminal delivery locking, failed-delivery retries, uncertain-delivery confirmation and crash recovery, read-only evidence and refund/shipment guardrails, the public field allowlist and idempotent submission, and incremental SSE with disconnect-safe persistence.
 
-## Documentation and Guides
+Run each command from the directory listed.
 
-- [Documentation](docs/README.md)
-- [Development workflow](docs/development.md)
-- [Project status](docs/status.md)
-- [Frontend](frontend/AGENTS.md)
-- [Backend](backend/AGENTS.md)
-- [Notification simulator](feishu-mock/AGENTS.md)
+| Directory | Command | Verified baseline |
+| --- | --- | --- |
+| `backend/` | `uv run --python 3.12 pytest -v` | 124 passed |
+| `feishu-mock/` | `uv run --python 3.12 pytest -v` | 17 passed |
+| `frontend/` | `pnpm test && pnpm typecheck && pnpm build` | 54 passed, type check and standalone build passed |
+| Repository root | `python3 -m unittest discover -s scripts -v` | 16 passed |
+
+## Engineering summary
+
+Development used Codex for implementation and review, Serena for code navigation, and Playwright for browser verification and capture. Release improvements cover clause-scoped refund claim validation, sanitized model diagnostics, incremental SSE through the standalone Next.js proxy, and processing that persists results after browser disconnects. See the [engineering issue log](docs/logs/engineering-issues.md) and [project status](docs/status.md).
+
+Open verification items include a live host Ollama run and live OIDC and SMTP integration for the optional enterprise pilot.
+
+## Optional extensions
+
+- **Observability.** The [observability profile](docs/development.md#root-docker-compose) enables Phoenix and OpenTelemetry traces with `--profile observability`.
+- **Enterprise access.** Use `docker-compose.enterprise.yml` with the base Compose file for OIDC, mailbox verification, and strict sandbox order access. See the [enterprise setup guide](docs/enterprise-access.md).
