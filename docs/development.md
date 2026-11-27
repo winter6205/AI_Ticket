@@ -21,6 +21,30 @@
   ```bash
   docker compose --profile observability down
   ```
+- Start the enterprise pilot with its separate `enterprise_ticket_data` volume:
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.enterprise.yml up --build
+  ```
+  Configure the enterprise settings from `.env.example` first; see
+  [Enterprise access](enterprise-access.md). Validate the merged configuration without
+  starting containers:
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.enterprise.yml config -q
+  ```
+
+### Enterprise Checks
+
+- Backend auth and verification tests:
+  ```bash
+  cd backend && uv run --python 3.12 pytest -q tests/test_enterprise_auth.py tests/test_email_verification.py
+  ```
+- Frontend checks after customer/admin page changes:
+  ```bash
+  cd frontend && pnpm test && pnpm typecheck && pnpm build
+  ```
+
+Do not run CI; this repository has no pipeline. Run the focused checks locally and record
+the commands and results.
 
 ### Component Checks and Builds
 

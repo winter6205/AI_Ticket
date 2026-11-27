@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import json
-import sqlite3
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from typing import Any
 
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from app.ai import (
     AnalysisOutputError,
@@ -23,10 +23,13 @@ from app.ai import (
     extract_json_payload,
     validate_and_reconcile,
 )
+from app.ai.sandbox_ownership import initialize
 from app.config import Settings
 from app.constants import AI_CATEGORIES, AI_PRIORITIES
-from app.db import open_connection
+from app.db import open_connection, write_transaction
 from app.seams import AnalysisRequest, AnalyzerSeam, ToolCallRecord
+
+_DENIAL = {"denied": True, "reason": "Order access denied"}
 
 
 def _seed_sandbox_db(db_path: str) -> None:
@@ -71,6 +74,8 @@ def _make_request(
     order_candidates: list[str] | None = None,
     deadline_seconds: float = 5.0,
     on_tool_call: Any = None,
+    enforce_order_ownership: bool = False,
+    verified_owner_email: str | None = None,
 ) -> AnalysisRequest:
     return AnalysisRequest(
         ticket_id=1,
@@ -84,7 +89,15 @@ def _make_request(
         order_candidates=order_candidates if order_candidates is not None else [],
         deadline_seconds=deadline_seconds,
         on_tool_call=on_tool_call,
+        enforce_order_ownership=enforce_order_ownership,
+        verified_owner_email=verified_owner_email,
     )
+
+
+def _set_ownership(db_path: str, owners: dict[str, str]) -> None:
+    with closing(open_connection(db_path)) as conn:
+        with write_transaction(conn):
+            initialize(conn, owners)
 
 
 def _make_settings(*, deadline_seconds: int = 20, api_key: str = "sk-secret-test-9999") -> Settings:
@@ -176,15 +189,12 @@ class TestToolsAndPolicy(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = str(Path(tmpdir) / "test.db")
             _seed_sandbox_db(db_path)
-            conn = sqlite3.connect(db_path)
-            try:
-                conn.execute(
-                    "INSERT INTO mock_payments (order_id, amount_cents, currency, status, paid_at) "
-                    "VALUES ('A1001', 19900, 'CNY', 'FAILED', '2026-11-26T08:02:00Z')"
-                )
-                conn.commit()
-            finally:
-                conn.close()
+            with closing(open_connection(db_path)) as conn:
+                with write_transaction(conn):
+                    conn.execute(
+                        "INSERT INTO mock_payments (order_id, amount_cents, currency, status, paid_at) "
+                        "VALUES ('A1001', 19900, 'CNY', 'FAILED', '2026-11-26T08:02:00Z')"
+                    )
 
             ctx = ToolExecutionContext(ticket_id=1, ticket_no="TKT-1", customer_email="a@b.test")
             executor = RunToolExecutor(db_path=db_path, context=ctx)
@@ -194,17 +204,19 @@ class TestToolsAndPolicy(unittest.TestCase):
             self.assertEqual(result["successful_payment_count"], 1)
             self.assertEqual(result["total_success_amount_cents"], 19900)
 
-    def test_input_contract_denials_and_ownership_policy(self) -> None:
+    def test_input_contract_denials_and_strict_ownership_policy(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = str(Path(tmpdir) / "test.db")
             _seed_sandbox_db(db_path)
+            _set_ownership(db_path, {"A1001": "alice@example.test"})
             recorded: list[ToolCallRecord] = []
             ctx = ToolExecutionContext(
                 ticket_id=1,
                 ticket_no="TKT-1",
-                customer_email="lin@example.test",
+                customer_email="alice@example.test",
                 enforce_ownership=True,
-                allowed_order_ids={"A1001"},
+                effective_order_id="A1001",
+                verified_owner_email="alice@example.test",
             )
             executor = RunToolExecutor(db_path=db_path, context=ctx, on_tool_call=recorded.append)
 
@@ -217,20 +229,169 @@ class TestToolsAndPolicy(unittest.TestCase):
 
             self.assertEqual(len(recorded), 6)
 
-            # Reset budget for ownership test
             ctx2 = ToolExecutionContext(
                 ticket_id=1,
                 ticket_no="TKT-1",
-                customer_email="lin@example.test",
+                customer_email="alice@example.test",
                 enforce_ownership=True,
-                allowed_order_ids={"A1001"},
+                effective_order_id="A1001",
+                verified_owner_email="alice@example.test",
             )
             executor2 = RunToolExecutor(db_path=db_path, context=ctx2)
             self.assertTrue(executor2.query_order("a1001")["exists"])
-            self.assertEqual(
-                executor2.query_order("A1002"),
-                {"denied": True, "reason": "Order access denied by ownership policy"},
+            self.assertEqual(executor2.query_order("A1002"), _DENIAL)
+
+    def test_strict_denials_are_equivalent_across_missing_or_mismatched_ownership(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "test.db")
+            _seed_sandbox_db(db_path)
+            with closing(open_connection(db_path)) as conn:
+                with write_transaction(conn):
+                    conn.execute(
+                        "INSERT INTO mock_orders (order_id, status, updated_at) "
+                        "VALUES ('A1003', '待发货', '2026-11-26T09:00:00Z')"
+                    )
+                    conn.execute(
+                        "INSERT INTO mock_payments (order_id, amount_cents, currency, status, paid_at) "
+                        "VALUES ('A1003', 9900, 'CNY', 'SUCCESS', '2026-11-26T09:01:00Z')"
+                    )
+            _set_ownership(
+                db_path,
+                {
+                    "A1001": "alice@example.test",
+                    "A1002": "alice@example.test",
+                    "A1003": "alice@example.test",
+                },
             )
+            with closing(open_connection(db_path)) as conn:
+                with write_transaction(conn):
+                    conn.execute("DELETE FROM mock_orders WHERE order_id = 'A1003'")
+
+            denial = _DENIAL
+            cases: list[tuple[str, dict[str, Any], str, str]] = [
+                (
+                    "absent verified claim keeps free-text email unused",
+                    {"effective_order_id": "A1001", "verified_owner_email": None},
+                    "query_order",
+                    "A1001",
+                ),
+                (
+                    "absent resolved order",
+                    {"effective_order_id": None, "verified_owner_email": "alice@example.test"},
+                    "query_order",
+                    "A1001",
+                ),
+                (
+                    "absent mapping",
+                    {"effective_order_id": "A1004", "verified_owner_email": "alice@example.test"},
+                    "query_order",
+                    "A1004",
+                ),
+                (
+                    "missing mock order row",
+                    {"effective_order_id": "A1003", "verified_owner_email": "alice@example.test"},
+                    "query_payment",
+                    "A1003",
+                ),
+                (
+                    "conflicting requested id for a same-owner order",
+                    {"effective_order_id": "A1001", "verified_owner_email": "alice@example.test"},
+                    "query_order",
+                    "A1002",
+                ),
+                (
+                    "foreign owner",
+                    {"effective_order_id": "A1001", "verified_owner_email": "bob@example.test"},
+                    "query_order",
+                    "A1001",
+                ),
+                (
+                    "operator identity cannot substitute for the stored owner",
+                    {
+                        "effective_order_id": "A1001",
+                        "verified_owner_email": "operator@example.test",
+                        "actor_role": "operator",
+                    },
+                    "query_payment",
+                    "A1001",
+                ),
+            ]
+            for label, overrides, tool_name, order_id in cases:
+                with self.subTest(label=label):
+                    ctx = ToolExecutionContext(
+                        ticket_id=1,
+                        ticket_no="TKT-1",
+                        customer_email="alice@example.test",
+                        enforce_ownership=True,
+                        **overrides,
+                    )
+                    executor = RunToolExecutor(db_path=db_path, context=ctx)
+                    self.assertEqual(executor.execute(tool_name, order_id), denial)
+                    self.assertEqual(len(executor.records), 1)
+                    self.assertEqual(executor.records[0].arguments, {"order_id": order_id})
+
+    def test_operator_actor_authorizes_only_through_the_stored_owner(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "test.db")
+            _seed_sandbox_db(db_path)
+            _set_ownership(db_path, {"A1002": "alice@example.test"})
+
+            ctx = ToolExecutionContext(
+                ticket_id=1,
+                ticket_no="TKT-1",
+                customer_email="operator@example.test",
+                actor_role="operator",
+                enforce_ownership=True,
+                effective_order_id=" a1002 ",
+                verified_owner_email=" ALICE@example.test ",
+            )
+            executor = RunToolExecutor(db_path=db_path, context=ctx)
+            self.assertEqual(
+                executor.query_order("A1002"),
+                {"exists": True, "order_id": "A1002", "status": "待发货"},
+            )
+            self.assertEqual(executor.query_payment("a1002")["successful_payment_count"], 2)
+
+            foreign_ctx = ToolExecutionContext(
+                ticket_id=1,
+                ticket_no="TKT-1",
+                customer_email="alice@example.test",
+                actor_role="operator",
+                enforce_ownership=True,
+                effective_order_id="A1002",
+                verified_owner_email="operator@example.test",
+            )
+            foreign = RunToolExecutor(db_path=db_path, context=foreign_ctx)
+            self.assertEqual(foreign.query_order("A1002"), _DENIAL)
+
+    def test_revoked_mapping_between_calls_denies_instead_of_cache_reuse(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "test.db")
+            _seed_sandbox_db(db_path)
+            _set_ownership(db_path, {"A1002": "alice@example.test"})
+            ctx = ToolExecutionContext(
+                ticket_id=1,
+                ticket_no="TKT-1",
+                customer_email="alice@example.test",
+                enforce_ownership=True,
+                effective_order_id="A1002",
+                verified_owner_email="alice@example.test",
+            )
+            executor = RunToolExecutor(db_path=db_path, context=ctx)
+
+            first = executor.query_payment("A1002")
+            self.assertEqual(first["successful_payment_count"], 2)
+
+            with closing(open_connection(db_path)) as conn:
+                with write_transaction(conn):
+                    conn.execute("DELETE FROM mock_payments WHERE order_id = 'A1002'")
+            self.assertEqual(executor.query_payment(" a1002 "), first)
+
+            _set_ownership(db_path, {})
+            denial = _DENIAL
+            self.assertEqual(executor.query_payment("A1002"), denial)
+            self.assertEqual(executor.records[-1].result, denial)
+            self.assertEqual(executor.query_payment("A1002"), denial)
 
     def test_same_run_cache_still_consumes_six_call_budget(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -243,12 +404,9 @@ class TestToolsAndPolicy(unittest.TestCase):
             self.assertTrue(first["exists"])
 
             # Drop table to prove calls 2..6 reuse same-run cache rather than hitting SQLite
-            conn = sqlite3.connect(db_path)
-            try:
-                conn.execute("DROP TABLE mock_orders")
-                conn.commit()
-            finally:
-                conn.close()
+            with closing(open_connection(db_path)) as conn:
+                with write_transaction(conn):
+                    conn.execute("DROP TABLE mock_orders")
 
             for _ in range(5):
                 cached = executor.query_order(" a1001 ")
@@ -592,6 +750,182 @@ class TestLangGraphAnalyzerAdapter(unittest.TestCase):
             self.assertEqual(outcome.usage.prompt_tokens, 300)
             self.assertEqual(outcome.usage.completion_tokens, 85)
             self.assertEqual(outcome.usage.total_tokens, 385)
+
+    def test_strict_owned_order_reads_both_tools_and_keeps_high_priority(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "test.db")
+            _seed_sandbox_db(db_path)
+            _set_ownership(db_path, {"A1002": "alice@example.test"})
+            persisted: list[ToolCallRecord] = []
+
+            fake_model = _ScriptedFakeModel(
+                [
+                    AIMessage(
+                        content="",
+                        tool_calls=[
+                            {"name": "query_order", "args": {"order_id": "A1002"}, "id": "tc_1"},
+                            {"name": "query_payment", "args": {"order_id": "a1002"}, "id": "tc_2"},
+                        ],
+                    ),
+                    AIMessage(
+                        content=json.dumps(
+                            {
+                                "category": "支付与退款",
+                                "priority": "高",
+                                "summary": "订单 A1002 存在 2 笔成功支付，合计 ¥598.00",
+                                "suggestion": "请售后组优先核实重复扣款并处理，暂未退款。",
+                                "high_priority_reason": "duplicate_charge",
+                            },
+                            ensure_ascii=False,
+                        ),
+                    ),
+                ]
+            )
+            adapter = LangGraphAnalyzerAdapter(
+                settings=_make_settings(),
+                db_path=db_path,
+                llm_factory=lambda _timeout: fake_model,
+            )
+            req = _make_request(
+                description="订单 A1002 被扣款两次，请核实",
+                submitted_order_id="A1002",
+                effective_order_id="A1002",
+                order_source="FIELD",
+                enforce_order_ownership=True,
+                verified_owner_email="Alice@Example.Test",
+                on_tool_call=persisted.append,
+            )
+            outcome = adapter.analyze(req)
+
+            self.assertTrue(outcome.succeeded)
+            self.assertEqual(outcome.category, "支付与退款")
+            self.assertEqual(outcome.priority, "高")
+            self.assertEqual(
+                [record.tool_name for record in outcome.tool_calls],
+                ["query_order", "query_payment"],
+            )
+            self.assertTrue(outcome.tool_calls[0].result["exists"])
+            self.assertEqual(outcome.tool_calls[1].result["successful_payment_count"], 2)
+            self.assertEqual(len(persisted), 2)
+
+    def test_strict_foreign_order_denies_both_tools_without_exposing_facts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "test.db")
+            _seed_sandbox_db(db_path)
+            _set_ownership(db_path, {"A1002": "alice@example.test"})
+            persisted: list[ToolCallRecord] = []
+
+            fake_model = _ScriptedFakeModel(
+                [
+                    AIMessage(
+                        content="",
+                        tool_calls=[
+                            {"name": "query_order", "args": {"order_id": "A1002"}, "id": "tc_1"},
+                            {"name": "query_payment", "args": {"order_id": "A1002"}, "id": "tc_2"},
+                        ],
+                    ),
+                    AIMessage(
+                        content=json.dumps(
+                            {
+                                "category": "支付与退款",
+                                "priority": "高",
+                                "summary": "客户反馈订单 A1002 重复扣款",
+                                "suggestion": "请优先处理。",
+                                "high_priority_reason": "duplicate_charge",
+                            },
+                            ensure_ascii=False,
+                        ),
+                    ),
+                ]
+            )
+            adapter = LangGraphAnalyzerAdapter(
+                settings=_make_settings(),
+                db_path=db_path,
+                llm_factory=lambda _timeout: fake_model,
+            )
+            req = _make_request(
+                description="订单 A1002 被扣款两次，请核实",
+                submitted_order_id="A1002",
+                effective_order_id="A1002",
+                order_source="FIELD",
+                enforce_order_ownership=True,
+                verified_owner_email="mallory@example.test",
+                on_tool_call=persisted.append,
+            )
+            outcome = adapter.analyze(req)
+
+            denial = _DENIAL
+            self.assertTrue(outcome.succeeded)
+            self.assertEqual(outcome.priority, "中")
+            self.assertIn("人工", outcome.suggestion or "")
+            self.assertIn("核实", outcome.suggestion or "")
+            self.assertEqual([record.result for record in outcome.tool_calls], [denial, denial])
+            self.assertEqual([record.result for record in persisted], [denial, denial])
+
+            tool_messages = [
+                message for message in fake_model.calls[1] if isinstance(message, ToolMessage)
+            ]
+            self.assertEqual(len(tool_messages), 2)
+            visible_payloads = [json.loads(message.content) for message in tool_messages]
+            self.assertEqual(visible_payloads, [denial, denial])
+            for payload in visible_payloads:
+                serialized = json.dumps(payload, ensure_ascii=False)
+                for foreign_fact in ("records", "amount", "status", "exists", "order_id", "A1002"):
+                    self.assertNotIn(foreign_fact, serialized)
+
+    def test_strict_database_failure_preserves_completed_tool_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "test.db")
+            _seed_sandbox_db(db_path)
+            _set_ownership(db_path, {"A1002": "alice@example.test"})
+            persisted: list[ToolCallRecord] = []
+
+            def _drop_ownership_then_query_order(_messages: list[Any]) -> AIMessage:
+                with closing(open_connection(db_path)) as conn:
+                    with write_transaction(conn):
+                        conn.execute("DROP TABLE sandbox_order_owners")
+                return AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"name": "query_order", "args": {"order_id": "A1002"}, "id": "tc_2"}
+                    ],
+                )
+
+            fake_model = _ScriptedFakeModel(
+                [
+                    AIMessage(
+                        content="",
+                        tool_calls=[
+                            {"name": "query_payment", "args": {"order_id": "A1002"}, "id": "tc_1"}
+                        ],
+                    ),
+                    _drop_ownership_then_query_order,
+                ]
+            )
+            adapter = LangGraphAnalyzerAdapter(
+                settings=_make_settings(),
+                db_path=db_path,
+                llm_factory=lambda _timeout: fake_model,
+            )
+            req = _make_request(
+                description="订单 A1002 被扣款两次，请核实",
+                submitted_order_id="A1002",
+                effective_order_id="A1002",
+                order_source="FIELD",
+                enforce_order_ownership=True,
+                verified_owner_email="alice@example.test",
+                on_tool_call=persisted.append,
+            )
+            outcome = adapter.analyze(req)
+
+            self.assertFalse(outcome.succeeded)
+            self.assertIn("OperationalError", outcome.error_message or "")
+            self.assertEqual(len(outcome.tool_calls), 1)
+            self.assertEqual(len(persisted), 1)
+            completed = outcome.tool_calls[0]
+            self.assertEqual(completed.tool_name, "query_payment")
+            self.assertTrue(completed.result["exists"])
+            self.assertEqual(completed.result["successful_payment_count"], 2)
 
     def test_malformed_output_fails_while_preserving_tool_calls_and_usage(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

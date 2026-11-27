@@ -1,16 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
+  BadgeCheck,
   BellRing,
   CheckCircle2,
   Eye,
   Loader2,
   Lock,
+  MailWarning,
   RefreshCw,
   Save,
   Sparkles,
@@ -23,8 +25,8 @@ import {
 } from "@/components/Badges";
 import { TicketAuditTimeline } from "@/components/TicketAuditTimeline";
 import { UnknownRetryModal } from "@/components/UnknownRetryModal";
+import { adminErrorMessage, isUnauthorized } from "@/lib/adminErrors";
 import {
-  ApiError,
   fetchAdminTicketDetail,
   fetchDepartments,
   patchAdminTicket,
@@ -42,6 +44,8 @@ import type {
 export default function AdminTicketDetailPage() {
   const params = useParams<{ ticket_no: string }>();
   const ticketNo = decodeURIComponent(params.ticket_no ?? "");
+  const router = useRouter();
+  const pathname = usePathname();
 
   const [detail, setDetail] = useState<AdminTicketDetail | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -63,6 +67,14 @@ export default function AdminTicketDetailPage() {
   const [isReanalyzing, setIsReanalyzing] = useState(false);
   const [isRetryingNotify, setIsRetryingNotify] = useState(false);
   const [unknownModalOpen, setUnknownModalOpen] = useState(false);
+  const [isRedirectingToLogin, setIsRedirectingToLogin] = useState(false);
+
+  const redirectToLogin = useCallback(() => {
+    setIsRedirectingToLogin(true);
+    router.replace(
+      `/login?next=${encodeURIComponent(pathname || `/admin/tickets/${ticketNo}`)}`,
+    );
+  }, [pathname, router, ticketNo]);
 
   const syncFormState = useCallback((next: AdminTicketDetail) => {
     setDetail(next);
@@ -87,15 +99,15 @@ export default function AdminTicketDetailPage() {
       syncFormState(ticketData);
       setDepartments(deptList);
     } catch (err) {
-      if (err instanceof ApiError) {
-        setPageError(err.detail);
-      } else {
-        setPageError("加载工单详情失败。");
+      if (isUnauthorized(err)) {
+        redirectToLogin();
+        return;
       }
+      setPageError(adminErrorMessage(err, "加载工单详情失败。"));
     } finally {
       setIsLoading(false);
     }
-  }, [ticketNo, syncFormState]);
+  }, [redirectToLogin, ticketNo, syncFormState]);
 
   useEffect(() => {
     loadDetail();
@@ -112,9 +124,13 @@ export default function AdminTicketDetailPage() {
       syncFormState(updated);
       setActionBanner({ type: "success", text: `处理状态已更新为「${updated.status}」。` });
     } catch (err) {
+      if (isUnauthorized(err)) {
+        redirectToLogin();
+        return;
+      }
       setActionBanner({
         type: "error",
-        text: err instanceof ApiError ? err.detail : "状态更新失败。",
+        text: adminErrorMessage(err, "状态更新失败。"),
       });
     } finally {
       setIsSavingStatus(false);
@@ -146,9 +162,13 @@ export default function AdminTicketDetailPage() {
       syncFormState(updated);
       setActionBanner({ type: "success", text: "部门与负责人改派已保存（未重复触发通知）。" });
     } catch (err) {
+      if (isUnauthorized(err)) {
+        redirectToLogin();
+        return;
+      }
       setActionBanner({
         type: "error",
-        text: err instanceof ApiError ? err.detail : "改派保存失败。",
+        text: adminErrorMessage(err, "改派保存失败。"),
       });
     } finally {
       setIsSavingRouting(false);
@@ -176,9 +196,13 @@ export default function AdminTicketDetailPage() {
         text: "公开回复已发布，客户查询接口已即时生效。",
       });
     } catch (err) {
+      if (isUnauthorized(err)) {
+        redirectToLogin();
+        return;
+      }
       setActionBanner({
         type: "error",
-        text: err instanceof ApiError ? err.detail : "公开回复发布失败。",
+        text: adminErrorMessage(err, "公开回复发布失败。"),
       });
     } finally {
       setIsSavingReply(false);
@@ -201,9 +225,13 @@ export default function AdminTicketDetailPage() {
         setActionBanner({ type: "success", text: "已完成新一轮 AI 分析与快照更新。" });
       }
     } catch (err) {
+      if (isUnauthorized(err)) {
+        redirectToLogin();
+        return;
+      }
       setActionBanner({
         type: "error",
-        text: err instanceof ApiError ? err.detail : "重新分析请求失败。",
+        text: adminErrorMessage(err, "重新分析请求失败。"),
       });
     } finally {
       setIsReanalyzing(false);
@@ -240,9 +268,13 @@ export default function AdminTicketDetailPage() {
       }
     } catch (err) {
       setUnknownModalOpen(false);
+      if (isUnauthorized(err)) {
+        redirectToLogin();
+        return;
+      }
       setActionBanner({
         type: "error",
-        text: err instanceof ApiError ? err.detail : "通知重试失败。",
+        text: adminErrorMessage(err, "通知重试失败。"),
       });
     } finally {
       setIsRetryingNotify(false);
@@ -258,7 +290,7 @@ export default function AdminTicketDetailPage() {
     executeNotificationRetry(false);
   }
 
-  if (isLoading) {
+  if (isLoading || isRedirectingToLogin) {
     return (
       <div className="editorial-card flex items-center justify-center gap-2.5 py-20 text-sm text-ink-secondary">
         <Loader2 className="h-4 w-4 animate-spin text-celadon" />
@@ -411,6 +443,48 @@ export default function AdminTicketDetailPage() {
                 </dd>
               </div>
             </dl>
+
+            <div
+              className={`mt-4 rounded-xl border p-4 ${
+                detail.verified_email
+                  ? "border-[#CBE0D5] bg-[#EDF4F0]/60"
+                  : "border-[#EADAB7] bg-[#FAF4E6]"
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                {detail.verified_email ? (
+                  <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#3B6757]" />
+                ) : (
+                  <MailWarning className="mt-0.5 h-4 w-4 shrink-0 text-[#8B641E]" />
+                )}
+                <div className="text-xs leading-relaxed text-ink-secondary">
+                  <div
+                    className={`font-medium ${
+                      detail.verified_email ? "text-[#3B6757]" : "text-[#8B641E]"
+                    }`}
+                  >
+                    {detail.verified_email
+                      ? "邮箱所有权已验证"
+                      : "邮箱所有权未验证"}
+                  </div>
+                  {detail.verified_email ? (
+                    <p className="mt-1">
+                      已验证邮箱：
+                      <span className="font-medium text-ink-primary">
+                        {detail.verified_email}
+                      </span>
+                      {detail.email_verified_at
+                        ? ` · 验证时间：${formatDateTime(detail.email_verified_at)}`
+                        : ""}
+                    </p>
+                  ) : (
+                    <p className="mt-1">
+                      客户尚未通过验证邮件确认邮箱所有权。重新分析无法读取该工单的订单与支付事实；请客户在提交邮箱中完成验证后再触发分析。
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
 
             <div className="mt-4 rounded-xl border border-hairline bg-stonewash/50 p-4">
               <div className="text-xs font-medium uppercase tracking-wider text-ink-secondary">

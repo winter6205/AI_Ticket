@@ -4,6 +4,8 @@ The goal is a single-host ticket workflow with AI triage, read-only order verifi
 
 On branch `feat/ai-ticket-mvp`, the MVP implementation (`backend/`, `feishu-mock/`, `frontend/`, and root Docker Compose) is integrated and verified across deterministic test suites and live stack acceptance, with one open host-Ollama compatibility gap.
 
+On branch `feat/v2-identity-ticket-access` (baseline `main` at `78aca95` plus the Plan B handoff `95c6f2c`), Plan A adds an enterprise profile with staff OIDC sign-in, operator-only admin access, per-staff audit actors, anonymous customer submission, and time-limited mailbox verification. Customer flows stay identity-free; a typed address or a successful lookup is never ownership proof. Plan B's strict order ownership policy is integrated on the same branch.
+
 ## Deterministic Test Suites
 
 - **M1–M3 (`backend/`)**: `uv run --python 3.12 pytest -v` — **36 passed**. Covers public API contract, submission idempotency, lookup isolation, AI LangGraph/tools/validator, `TicketEngine`, admin filters/KPIs, and Feishu notification state machine and startup recovery.
@@ -30,6 +32,28 @@ On branch `feat/ai-ticket-mvp`, the MVP implementation (`backend/`, `feishu-mock
 - **M6 (Observability profile + Phoenix on `127.0.0.1:6006`)**:
   - Observed sanitized LangGraph trace (`TKT-20261126-0010`: `LangGraph`, `agent_node`, `ChatOpenAI`, `tool_node`, `finalize_node`).
   - Verified exporter-down resilience (`TKT-20261126-0011` completed normally when the OTLP collector was unreachable).
+
+## V2 Identity and Ticket Access
+
+Targeted suites on 2026-11-27 (no full-suite run):
+
+- `pytest -q tests/test_email_verification.py tests/test_enterprise_auth.py` — **54 passed**. Covers the access matrix, OIDC callback rejection, session expiry/logout, same-origin mutations, enterprise profile switching, verification lifecycle, resend cooldown, mail failure recovery, owner handoff on reanalysis, and concurrent same-key submissions that still produce one ticket, one verification row, and one mail.
+- `pytest -q tests/test_identity_access_adversarial.py tests/test_sandbox_ownership.py tests/test_sandbox_ownership_adversarial.py tests/test_public_api.py` — **24 passed**. Covers concurrent confirmation, audit actor provenance, strict read denial paths, and public API idempotency.
+- `pnpm typecheck`, `pnpm test` (**8 passed**), `pnpm build` — passed (`next@15.5.29`).
+
+Browser acceptance ran through the enterprise Web origin on `127.0.0.1:3000` against the real FastAPI backend, a local OIDC issuer with signed responses, a deterministic OpenAI-compatible model stub, the outbox mailer, and the Feishu mock:
+
+- `TKT-20261126-0001` (own order `A1001`): before verification, order and payment facts were denied; mailbox confirmation bound the address without a new analysis run; operator reanalysis then read the owned order.
+- `TKT-20261126-0002` (foreign order `A1002`): denied both before and after mailbox verification.
+- An operator reply and status change were visible through the anonymous ticket-number/email lookup; manual events recorded the staff actor as `issuer#subject`, automatic events stayed `system`; 0 console errors.
+
+## Pending Live-Pilot Prerequisites
+
+- Register the real issuer client and exact `${PUBLIC_ORIGIN}/api/auth/callback`, and confirm the staff group claim. The local issuer evidence does not replace a live staff login.
+- Provide a working SMTP relay (`MAIL_TRANSPORT=smtp`); the outbox file is local acceptance evidence only.
+- Populate `SANDBOX_ORDER_OWNERS` from the sandbox order source. Grants refresh only at startup until a live ownership source is integrated.
+- Serve the enterprise profile over the organization's trusted HTTPS entry with `SESSION_COOKIE_SECURE=true` and the matching `PUBLIC_ORIGIN`.
+- Live model compatibility via a tool-capable endpoint remains deferred; browser evidence used the deterministic model stub.
 
 ## Open Gaps
 

@@ -1,10 +1,12 @@
 "use client";
 
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, RefreshCw, RotateCcw, Search } from "lucide-react";
 import { AdminKpiStrip } from "@/components/AdminKpiStrip";
 import { AdminTicketTable } from "@/components/AdminTicketTable";
-import { ApiError, fetchAdminTickets, fetchDepartments } from "@/lib/api";
+import { adminErrorMessage, isUnauthorized } from "@/lib/adminErrors";
+import { fetchAdminTickets, fetchDepartments } from "@/lib/api";
 import type {
   AdminTicketFilters,
   AdminTicketKpi,
@@ -13,6 +15,8 @@ import type {
 } from "@/lib/types";
 
 export default function AdminDashboardPage() {
+  const router = useRouter();
+  const pathname = usePathname();
   const [departments, setDepartments] = useState<Department[]>([]);
   const [kpi, setKpi] = useState<AdminTicketKpi | null>(null);
   const [items, setItems] = useState<AdminTicketListItem[]>([]);
@@ -40,23 +44,28 @@ export default function AdminDashboardPage() {
     };
   }, []);
 
-  const loadTickets = useCallback(async (filters: AdminTicketFilters) => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const response = await fetchAdminTickets(filters);
-      setKpi(response.kpi);
-      setItems(response.items);
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.detail);
-      } else {
-        setError("加载工单列表失败，请稍后重试。");
+  const loadTickets = useCallback(
+    async (filters: AdminTicketFilters) => {
+      setIsLoading(true);
+      setError(null);
+      try {
+        const response = await fetchAdminTickets(filters);
+        setKpi(response.kpi);
+        setItems(response.items);
+      } catch (err) {
+        if (isUnauthorized(err)) {
+          router.replace(
+            `/login?next=${encodeURIComponent(pathname || "/admin")}`,
+          );
+          return;
+        }
+        setError(adminErrorMessage(err, "加载工单列表失败，请稍后重试。"));
+      } finally {
+        setIsLoading(false);
       }
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+    },
+    [pathname, router],
+  );
 
   useEffect(() => {
     loadTickets({

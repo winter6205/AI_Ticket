@@ -14,14 +14,20 @@ from typing import Any
 from app.config import Settings, redact_secrets
 from app.constants import (
     ACTOR_ADMIN,
+    ACTOR_CUSTOMER,
     ACTOR_SYSTEM,
     AI_CATEGORIES,
     AI_PRIORITIES,
     CATEGORY_TO_DEPARTMENT,
     EVENT_ANALYSIS_FAILED,
+    EVENT_ANALYSIS_REQUESTED,
     EVENT_ANALYSIS_SUCCEEDED,
     EVENT_ASSIGNEE_CHANGED,
+    EVENT_EMAIL_VERIFICATION_FAILED,
+    EVENT_EMAIL_VERIFICATION_SENT,
+    EVENT_EMAIL_VERIFIED,
     EVENT_NOTIFICATION_FAILED,
+    EVENT_NOTIFICATION_RETRY_REQUESTED,
     EVENT_NOTIFICATION_SENT,
     EVENT_NOTIFICATION_UNKNOWN,
     EVENT_PUBLIC_REPLY_UPDATED,
@@ -29,8 +35,11 @@ from app.constants import (
     EVENT_TICKET_CREATED,
     TRIGGER_AUTO,
     TRIGGER_MANUAL,
+    VERIFICATION_STATUS_ALREADY_VERIFIED,
+    VERIFICATION_STATUS_SENT,
+    VERIFICATION_STATUS_VERIFIED,
 )
-from app.db import init_db, open_connection, write_transaction
+from app.db import ensure_deployment_profile, init_db, open_connection, write_transaction
 from app.errors import BadRequestError, ConflictError, NotFoundError, ValidationError
 from app.order_parser import resolve_order_id
 from app.pricing import estimate_cost_usd
@@ -54,8 +63,24 @@ from app.seams import (
     AnalysisRequest,
     AnalyzerSeam,
     DeliveryOutcome,
+    MailerSeam,
     NotifierSeam,
     ToolCallRecord,
+)
+from app.verification import (
+    BINDING_MISMATCH_DETAIL,
+    EXPIRED_TOKEN_DETAIL,
+    INVALID_TOKEN_DETAIL,
+    LOOKUP_NOT_FOUND_DETAIL,
+    RESEND_COOLDOWN_DETAIL,
+    ExpiredVerificationError,
+    VerificationCooldownError,
+    build_verification_mail,
+    expiry_iso,
+    hash_verification_token,
+    is_expired,
+    new_verification_token,
+    resend_cooldown_elapsed,
 )
 
 
@@ -118,13 +143,25 @@ class TicketEngine:
         analyzer: AnalyzerSeam,
         notifier: NotifierSeam,
         settings: Settings,
+        mailer: MailerSeam | None = None,
     ) -> None:
         self._db_path = str(db_path)
         self._analyzer = analyzer
         self._notifier = notifier
+        self._mailer = mailer
         self._settings = settings
         self._secrets = settings.known_secrets()
         init_db(self._db_path)
+        if self._settings.auth_mode == "enterprise":
+            # Lazy import keeps the app.ai package out of engine load time.
+            from app.ai.sandbox_ownership import initialize as initialize_sandbox_ownership
+
+            with closing(open_connection(self._db_path)) as conn:
+                with write_transaction(conn):
+                    initialize_sandbox_ownership(
+                        conn, self._settings.sandbox_order_owners
+                    )
+        ensure_deployment_profile(self._db_path, self._settings.auth_mode)
 
     def recover_abandoned_work(self) -> dict[str, int]:
         """Mark interrupted analyses FAILED and in-flight claims UNKNOWN at startup."""
@@ -229,6 +266,7 @@ class TicketEngine:
             payload, resolution.submitted_order_id
         )
         now = _utc_now_iso()
+        verification_token: str | None = None
 
         with closing(open_connection(self._db_path)) as conn:
             with write_transaction(conn):
@@ -290,6 +328,27 @@ class TicketEngine:
                     ),
                 )
                 ticket_id = int(cursor.lastrowid)
+                if self._settings.auth_mode == "enterprise":
+                    verification_token = new_verification_token()
+                    conn.execute(
+                        """
+                        INSERT INTO ticket_email_verifications (
+                            ticket_id, email, token_hash, expires_at,
+                            created_at, last_sent_at, consumed_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, NULL)
+                        """,
+                        (
+                            ticket_id,
+                            str(payload.customer_email),
+                            hash_verification_token(verification_token),
+                            expiry_iso(
+                                datetime.now(timezone.utc),
+                                self._settings.email_verification_ttl_seconds,
+                            ),
+                            now,
+                            now,
+                        ),
+                    )
                 run_cursor = conn.execute(
                     """
                     INSERT INTO analysis_runs (
@@ -324,6 +383,14 @@ class TicketEngine:
                     ),
                 )
 
+        if verification_token is not None:
+            self._send_verification_email(
+                ticket_id=ticket_id,
+                ticket_no=ticket_no,
+                recipient=str(payload.customer_email),
+                raw_token=verification_token,
+            )
+
         analysis_request = AnalysisRequest(
             ticket_id=ticket_id,
             ticket_no=ticket_no,
@@ -335,6 +402,8 @@ class TicketEngine:
             order_source=resolution.order_source,
             order_candidates=list(resolution.candidates),
             deadline_seconds=self._settings.analysis_deadline_seconds,
+            enforce_order_ownership=self._settings.auth_mode == "enterprise",
+            verified_owner_email=None,
         )
         self._execute_analysis_and_notify(
             ticket_id=ticket_id,
@@ -344,7 +413,9 @@ class TicketEngine:
         )
         return original_receipt, True
 
-    def reanalyze_ticket(self, ticket_no: str) -> AdminTicketDetail:
+    def reanalyze_ticket(
+        self, ticket_no: str, *, actor: str = ACTOR_ADMIN
+    ) -> AdminTicketDetail:
         """Reserve a new analysis run, execute analysis, and return updated detail."""
         normalized_no = ticket_no.strip()
         now = _utc_now_iso()
@@ -391,6 +462,20 @@ class TicketEngine:
                     """,
                     (run_id, now, ticket["id"]),
                 )
+                conn.execute(
+                    """
+                    INSERT INTO ticket_events (
+                        ticket_id, event_type, actor, payload_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ticket["id"],
+                        EVENT_ANALYSIS_REQUESTED,
+                        actor,
+                        json.dumps({"run_id": run_id}, ensure_ascii=False),
+                        now,
+                    ),
+                )
 
                 candidates = json.loads(ticket["order_candidates_json"])
                 analysis_request = AnalysisRequest(
@@ -404,6 +489,8 @@ class TicketEngine:
                     order_source=ticket["order_source"],
                     order_candidates=candidates,
                     deadline_seconds=self._settings.analysis_deadline_seconds,
+                    enforce_order_ownership=self._settings.auth_mode == "enterprise",
+                    verified_owner_email=ticket["verified_email"],
                 )
 
         self._execute_analysis_and_notify(
@@ -420,6 +507,7 @@ class TicketEngine:
         *,
         confirm_unknown: bool = False,
         expected_attempt_id: int | None = None,
+        actor: str = ACTOR_ADMIN,
     ) -> AdminTicketDetail:
         """Manually retry an urgent notification from FAILED or confirmed UNKNOWN."""
         normalized_no = ticket_no.strip()
@@ -500,12 +588,30 @@ class TicketEngine:
                 )
                 attempt_id = int(attempt_cursor.lastrowid)
                 ticket_id = int(ticket["id"])
+                conn.execute(
+                    """
+                    INSERT INTO ticket_events (
+                        ticket_id, event_type, actor, payload_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ticket_id,
+                        EVENT_NOTIFICATION_RETRY_REQUESTED,
+                        actor,
+                        json.dumps({"attempt_id": attempt_id}, ensure_ascii=False),
+                        now,
+                    ),
+                )
 
         self._deliver_attempt(ticket_id, attempt_id, payload_text)
         return self.get_admin_ticket(normalized_no)
 
     def update_ticket(
-        self, ticket_no: str, payload: TicketPatchRequest
+        self,
+        ticket_no: str,
+        payload: TicketPatchRequest,
+        *,
+        actor: str = ACTOR_ADMIN,
     ) -> AdminTicketDetail:
         """Apply partial admin updates while preserving AI category and notification lock."""
         normalized_no = ticket_no.strip()
@@ -565,7 +671,7 @@ class TicketEngine:
                             (
                                 ticket["id"],
                                 event_type,
-                                ACTOR_ADMIN,
+                                actor,
                                 json.dumps(event_payload, ensure_ascii=False),
                                 now,
                             ),
@@ -665,7 +771,7 @@ class TicketEngine:
                 (normalized_no, normalized_email),
             ).fetchone()
         if row is None:
-            raise NotFoundError("未找到匹配的工单，请核对工单编号与邮箱")
+            raise NotFoundError(LOOKUP_NOT_FOUND_DETAIL)
         return PublicTicketView(
             ticket_no=row["ticket_no"],
             customer_name=row["customer_name"],
@@ -676,6 +782,228 @@ class TicketEngine:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
+
+    def verify_email(self, token: str) -> str:
+        """Bind the submitted mailbox on first confirmation; never starts an analysis run."""
+        token_hash = hash_verification_token(token)
+        now_dt = datetime.now(timezone.utc)
+        now = _utc_now_iso()
+
+        with closing(open_connection(self._db_path)) as conn:
+            with write_transaction(conn):
+                row = conn.execute(
+                    """
+                    SELECT v.ticket_id, v.email, v.expires_at, v.consumed_at,
+                           t.verified_email
+                    FROM ticket_email_verifications v
+                    JOIN tickets t ON t.id = v.ticket_id
+                    WHERE v.token_hash = ?
+                    """,
+                    (token_hash,),
+                ).fetchone()
+                if row is None:
+                    raise NotFoundError(INVALID_TOKEN_DETAIL)
+                if row["consumed_at"] is not None or row["verified_email"] is not None:
+                    if row["verified_email"] == row["email"]:
+                        return VERIFICATION_STATUS_ALREADY_VERIFIED
+                    raise ConflictError(BINDING_MISMATCH_DETAIL)
+                if is_expired(row["expires_at"], now_dt):
+                    raise ExpiredVerificationError(EXPIRED_TOKEN_DETAIL)
+
+                conn.execute(
+                    """
+                    UPDATE tickets
+                    SET verified_email = ?, email_verified_at = ?, updated_at = ?
+                    WHERE id = ? AND verified_email IS NULL
+                    """,
+                    (row["email"], now, now, row["ticket_id"]),
+                )
+                conn.execute(
+                    """
+                    UPDATE ticket_email_verifications
+                    SET consumed_at = ?
+                    WHERE ticket_id = ? AND consumed_at IS NULL
+                    """,
+                    (now, row["ticket_id"]),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO ticket_events (
+                        ticket_id, event_type, actor, payload_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        row["ticket_id"],
+                        EVENT_EMAIL_VERIFIED,
+                        ACTOR_CUSTOMER,
+                        json.dumps({"email": row["email"]}, ensure_ascii=False),
+                        now,
+                    ),
+                )
+        return VERIFICATION_STATUS_VERIFIED
+
+    def resend_verification(self, ticket_no: str, email: str) -> str:
+        """Rotate a ticket's verification token under the cooldown and mail the new link."""
+        normalized_no = ticket_no.strip().upper()
+        normalized_email = email.strip().lower()
+        now_dt = datetime.now(timezone.utc)
+        now = _utc_now_iso()
+        raw_token = new_verification_token()
+        token_hash = hash_verification_token(raw_token)
+
+        with closing(open_connection(self._db_path)) as conn:
+            with write_transaction(conn):
+                ticket = conn.execute(
+                    """
+                    SELECT id, ticket_no, customer_email, verified_email
+                    FROM tickets
+                    WHERE ticket_no = ? AND customer_email = ?
+                    """,
+                    (normalized_no, normalized_email),
+                ).fetchone()
+                if ticket is None:
+                    raise NotFoundError(LOOKUP_NOT_FOUND_DETAIL)
+                if ticket["verified_email"] is not None:
+                    return VERIFICATION_STATUS_ALREADY_VERIFIED
+
+                existing = conn.execute(
+                    """
+                    SELECT last_sent_at FROM ticket_email_verifications
+                    WHERE ticket_id = ?
+                    """,
+                    (ticket["id"],),
+                ).fetchone()
+                if existing is not None and not resend_cooldown_elapsed(
+                    existing["last_sent_at"],
+                    now_dt,
+                    self._settings.email_verification_resend_seconds,
+                ):
+                    raise VerificationCooldownError(RESEND_COOLDOWN_DETAIL)
+
+                expires_at = expiry_iso(
+                    now_dt, self._settings.email_verification_ttl_seconds
+                )
+                if existing is None:
+                    conn.execute(
+                        """
+                        INSERT INTO ticket_email_verifications (
+                            ticket_id, email, token_hash, expires_at,
+                            created_at, last_sent_at, consumed_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, NULL)
+                        """,
+                        (
+                            ticket["id"],
+                            ticket["customer_email"],
+                            token_hash,
+                            expires_at,
+                            now,
+                            now,
+                        ),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE ticket_email_verifications
+                        SET email = ?, token_hash = ?, expires_at = ?,
+                            last_sent_at = ?, consumed_at = NULL
+                        WHERE ticket_id = ?
+                        """,
+                        (
+                            ticket["customer_email"],
+                            token_hash,
+                            expires_at,
+                            now,
+                            ticket["id"],
+                        ),
+                    )
+
+        self._send_verification_email(
+            ticket_id=int(ticket["id"]),
+            ticket_no=ticket["ticket_no"],
+            recipient=ticket["customer_email"],
+            raw_token=raw_token,
+        )
+        return VERIFICATION_STATUS_SENT
+
+    def _send_verification_email(
+        self,
+        *,
+        ticket_id: int,
+        ticket_no: str,
+        recipient: str,
+        raw_token: str,
+    ) -> None:
+        if self._mailer is None:
+            # EXIT: without a mailer the link cannot be delivered; record a safe failure for resend.
+            self._record_verification_event(
+                ticket_id,
+                EVENT_EMAIL_VERIFICATION_FAILED,
+                {"reason": "mailer_unconfigured"},
+            )
+            return
+        public_origin = self._settings.public_origin
+        if public_origin is None:
+            # EXIT: a missing origin cannot build the link; record a failure instead of failing the ticket.
+            self._record_verification_event(
+                ticket_id,
+                EVENT_EMAIL_VERIFICATION_FAILED,
+                {"reason": "public_origin_unconfigured"},
+            )
+            return
+
+        message = build_verification_mail(
+            recipient=recipient,
+            ticket_no=ticket_no,
+            raw_token=raw_token,
+            public_origin=public_origin,
+            ttl_seconds=self._settings.email_verification_ttl_seconds,
+        )
+        try:
+            outcome = self._mailer.send(message)
+        except Exception as exc:
+            # EXIT: an unexpected mailer exception becomes a recorded failure, never a failed submission.
+            outcome = DeliveryOutcome(
+                status="FAILED",
+                error_message=f"{type(exc).__name__}: {exc}",
+            )
+        if outcome.status == "SENT":
+            self._record_verification_event(
+                ticket_id,
+                EVENT_EMAIL_VERIFICATION_SENT,
+                {"mode": self._settings.verification_mail_mode},
+            )
+            return
+
+        safe_error = redact_secrets(
+            outcome.error_message or "Verification mail delivery failed",
+            self._secrets,
+        ).replace(raw_token, "[REDACTED]")
+        self._record_verification_event(
+            ticket_id,
+            EVENT_EMAIL_VERIFICATION_FAILED,
+            {"error_message": safe_error},
+        )
+
+    def _record_verification_event(
+        self, ticket_id: int, event_type: str, payload: dict[str, Any]
+    ) -> None:
+        now = _utc_now_iso()
+        with closing(open_connection(self._db_path)) as conn:
+            with write_transaction(conn):
+                conn.execute(
+                    """
+                    INSERT INTO ticket_events (
+                        ticket_id, event_type, actor, payload_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ticket_id,
+                        event_type,
+                        ACTOR_SYSTEM,
+                        json.dumps(payload, ensure_ascii=False),
+                        now,
+                    ),
+                )
 
     def _build_admin_ticket_filter(
         self,
@@ -919,6 +1247,8 @@ class TicketEngine:
             submission_id=ticket["submission_id"],
             customer_name=ticket["customer_name"],
             customer_email=ticket["customer_email"],
+            verified_email=ticket["verified_email"],
+            email_verified_at=ticket["email_verified_at"],
             description=ticket["description"],
             submitted_order_id=ticket["submitted_order_id"],
             effective_order_id=ticket["effective_order_id"],

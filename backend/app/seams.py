@@ -40,6 +40,8 @@ class AnalysisRequest:
     order_candidates: list[str]
     deadline_seconds: float
     on_tool_call: Callable[[ToolCallRecord], None] | None = None
+    enforce_order_ownership: bool = False
+    verified_owner_email: str | None = None
 
 
 @dataclass
@@ -88,4 +90,22 @@ class NotifierSeam(Protocol):
 
     def send_text(self, text: str) -> DeliveryOutcome:
         """Send one text notification synchronously without automatic retries."""
+        ...
+
+
+@dataclass(frozen=True)
+class MailMessage:
+    """One outbound mailbox verification message."""
+
+    recipient: str
+    subject: str
+    body: str
+
+
+@runtime_checkable
+class MailerSeam(Protocol):
+    """Boundary between TicketEngine and verification mail transports."""
+
+    def send(self, message: MailMessage) -> DeliveryOutcome:
+        """Attempt one delivery and report SENT or FAILED without raising."""
         ...
