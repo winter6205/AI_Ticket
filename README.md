@@ -1,82 +1,84 @@
 # AI Ticket
 
-AI Ticket is a single-host support workbench. A customer submits a request and receives a ticket number. The system checks order and payment evidence, routes the ticket to a department, and alerts staff when the case is urgent. An operator reviews the evidence, publishes a reply, and updates the status. The customer can look up both from the same portal.
+AI Ticket 是一个单机部署的客服工单工作台。客户提交请求后会收到工单号。系统核查订单和支付记录，将工单分派给相应部门，并在遇到紧急工单时通知工作人员。工作人员可以查看处理依据、发布回复并更新工单状态。客户可以在同一个门户查询回复和进度。
 
-The demo uses read-only sandbox data: 12 orders across CNY, USD, and CAD, including shipped and awaiting-shipment fulfillments, failed-then-successful payment histories, and the missing `A9999` case. Order A1002 has two successful ¥299 charges and qualifies for an urgent after-sales alert. A1001 has one successful ¥199 charge and stays at medium priority for manual verification when the customer reports a duplicate charge.
+演示使用只读沙箱数据，共有 12 笔订单，涵盖人民币（CNY）、美元（USD）和加元（CAD）。演示场景包括已发货、待发货、支付失败后重试成功，以及查询不存在的订单 `A9999`。订单 A1002 有两笔成功的 ¥299 扣款，会触发紧急售后通知。订单 A1001 只有一笔成功的 ¥199 扣款，客户报告重复扣款时，工单会标为中优先级，交由人工核查。
 
-## How it works
+## 处理流程
 
-1. **Intake.** Next.js collects the request. FastAPI persists an idempotent receipt in SQLite before calling the model.
-2. **Triage.** An OpenAI-compatible model runs inside a LangGraph workflow. The read-only `query_order` and `query_payment` tools verify the resolved order. The backend validates the model's claims before applying priority and department routing.
-3. **Delivery.** A high-priority ticket moves from `NONE` to `SENDING`, then to `SENT`, `FAILED`, or `UNKNOWN`. Confirmed delivery (`SENT`) is terminal. Proven rejection (`FAILED`) allows a manual retry. Ambiguous delivery (`UNKNOWN`) requires the operator to check the receiver and explicitly confirm before retrying. On startup an interrupted send becomes `UNKNOWN`.
-4. **Disposition.** The workbench displays the triage pipeline, tool evidence, delivery attempts, and audit history. Operators can stream a new analysis over SSE, review the suggested reply, and publish a customer-facing update.
+1. **受理。** Next.js 接收客户请求。FastAPI 在调用模型前将受理回执写入 SQLite，确保重复提交的幂等性。
+2. **分诊。** 兼容 OpenAI API 的模型在 LangGraph 工作流中运行。只读工具 `query_order` 和 `query_payment` 用于核查识别出的订单及其支付记录。后端验证模型结论后，再设置优先级并分派部门。
+3. **通知。** 高优先级工单的通知状态从 `NONE` 进入 `SENDING`，随后变为 `SENT`、`FAILED` 或 `UNKNOWN`。确认送达（`SENT`）后即进入终态。确认被拒收（`FAILED`）时可以手动重试。送达结果不明确（`UNKNOWN`）时，工作人员须先检查接收端并明确确认，才能重试。服务启动时会将中断的发送标记为 `UNKNOWN`。
+4. **处理。** 工作台展示分诊流程、工具查询依据、通知发送记录和审计历史。工作人员可以通过 SSE 实时查看重新分析的进度，审阅建议回复并发布给客户。
 
-See the [architecture decisions](docs/architecture/AI_Ticket_System_ADRs_v1.1.md) and [workbench specification](docs/specs/interactive-triage-workbench.md).
+参见[架构决策记录](docs/architecture/AI_Ticket_System_ADRs_v1.1.md)和[工作台规格](docs/specs/interactive-triage-workbench.md)。
 
-## Quickstart
+## 快速启动
 
-Install Docker with Compose v2, then create the local environment file from the repository root.
+安装 Docker 和 Compose v2，然后在仓库根目录创建本地环境配置文件。
 
 ```bash
 cp .env.example .env
 ```
 
-| Setting | Value |
+| 配置项 | 取值 |
 | --- | --- |
-| `MODEL_BASE_URL` | `https://api.deepseek.com` for DeepSeek, or the base URL of a tool-capable OpenAI-compatible provider |
-| `MODEL_API_KEY` | Set your provider key in the local `.env` |
-| `MODEL_NAME` | `deepseek-flash` for the verified DeepSeek workflow |
-| `FEISHU_WEBHOOK_URL` | `http://feishu-mock:9000/webhook` for the local simulator |
-| `ANALYSIS_DEADLINE_SECONDS` | Optional analysis budget, 20 seconds by default |
-| `NOTIFICATION_DEADLINE_SECONDS` | Optional webhook budget, 6.0 seconds by default and at most 10 seconds |
+| `MODEL_BASE_URL` | 使用 DeepSeek 时填写 `https://api.deepseek.com`，也可填写支持工具调用且兼容 OpenAI API 的服务地址 |
+| `MODEL_API_KEY` | 在本地 `.env` 中填写服务商提供的密钥 |
+| `MODEL_NAME` | 已验证的 DeepSeek 工作流使用 `deepseek-flash` |
+| `FEISHU_WEBHOOK_URL` | 本地模拟器使用 `http://feishu-mock:9000/webhook` |
+| `ANALYSIS_DEADLINE_SECONDS` | 可选的分析时限，默认 20 秒 |
+| `NOTIFICATION_DEADLINE_SECONDS` | 可选的 Webhook 通知时限，默认 6.0 秒，最长 10 秒 |
 
 ```bash
 docker compose up --build
 ```
 
-End-to-end model runs were verified with DeepSeek `deepseek-flash` over its OpenAI-compatible API. The backend container maps `host.docker.internal` to the host gateway for local model runtimes. For a host Ollama server, use `http://host.docker.internal:11434/v1` and a tool-capable model. Live host Ollama compatibility remains unverified.
+端到端流程已通过 DeepSeek 的 OpenAI 兼容 API 使用 `deepseek-flash` 验证。后端容器将 `host.docker.internal` 映射到宿主机网关，方便访问本地模型服务。如果在宿主机运行 Ollama，请使用 `http://host.docker.internal:11434/v1` 并选择支持工具调用的模型。宿主机 Ollama 的实际运行兼容性仍待验证。
 
-| Entry point | Purpose |
+| 入口 | 用途 |
 | --- | --- |
-| [Customer portal](http://127.0.0.1:3000/) | Submit a ticket and look it up |
-| [Admin workbench](http://127.0.0.1:3000/admin) | Review, route, and resolve tickets |
-| [Demo comparison](http://127.0.0.1:3000/admin/compare) | Compare A1002 and A1001 using sandbox payment evidence |
-| [Backend debug](http://127.0.0.1:8000) | FastAPI service, with the API explorer at [`/docs`](http://127.0.0.1:8000/docs) |
-| [Feishu simulator](http://127.0.0.1:9000) | Receive alerts with `POST /webhook`, inspect them with `GET /messages`, and set `ok`, `fail`, or `timeout` with `POST /mode` |
+| [客户门户](http://127.0.0.1:3000/) | 提交和查询工单 |
+| [管理工作台](http://127.0.0.1:3000/admin) | 审阅、分派和处理工单 |
+| [演示对比](http://127.0.0.1:3000/admin/compare) | 根据沙箱支付记录对比 A1002 和 A1001 |
+| [后端调试](http://127.0.0.1:8000) | FastAPI 服务，交互式 API 文档位于 [`/docs`](http://127.0.0.1:8000/docs) |
+| [飞书模拟器](http://127.0.0.1:9000) | 通过 `POST /webhook` 接收通知，通过 `GET /messages` 查看通知，通过 `POST /mode` 切换 `ok`、`fail` 或 `timeout` 模式 |
 
-In the customer portal, open **查询工单进度** and enter the receipt's `ticket_no` and the submitted email. A wrong email returns HTTP 404. The public response exposes exactly eight fields: `ticket_no`, `customer_name`, `description`, `order_id`, `status`, `public_reply`, `created_at`, and `updated_at`. AI results and internal traces are visible in the workbench.
+在客户门户打开 **查询工单进度**，输入回执中的工单号 `ticket_no` 和提交时填写的邮箱。邮箱不匹配时返回 HTTP 404。公开查询仅返回八个字段，分别为 `ticket_no`、`customer_name`、`description`、`order_id`、`status`、`public_reply`、`created_at` 和 `updated_at`。AI 分析结果和内部追踪记录可在管理工作台查看。
 
 ```bash
-# Restart with the existing SQLite data
+# 重启并保留现有 SQLite 数据
 docker compose down && docker compose up
 
-# Delete ticket_data and start with empty tickets and fresh sandbox fixtures
+# 删除 ticket_data，以空工单库和重新初始化的沙箱数据启动
 docker compose down -v && docker compose up --build
 ```
 
-The `ticket_data` volume stores tickets, analysis, and delivery history. Restarting the Feishu simulator clears its in-memory `/messages` inbox and resets its mode to `ok`. If base-image pulls time out against `registry-1.docker.io`, configure a trusted Docker Hub registry mirror in the Docker daemon settings.
+`ticket_data` 数据卷保存工单、分析和通知历史。重启飞书模拟器会清空内存中的 `/messages` 收件箱，并将模式重置为 `ok`。如果从 `registry-1.docker.io` 拉取基础镜像时超时，可在 Docker 守护进程的设置中配置可信的 Docker Hub 镜像源。
 
-## Automated verification
+## 自动化验证
 
-Coverage includes terminal delivery locking, failed-delivery retries, uncertain-delivery confirmation and crash recovery, read-only evidence and refund/shipment guardrails, the public field allowlist and idempotent submission, and incremental SSE with disconnect-safe persistence.
+测试覆盖确认送达后禁止重发、发送失败后重试、送达结果未知时的确认及崩溃恢复、只读证据查询、退款与发货结论校验、公开查询字段白名单、幂等提交，以及浏览器断开连接后仍可保存分析结果的增量 SSE 流程。
 
-Run each command from the directory listed.
+请在对应目录运行各项命令。
 
-| Directory | Command | Verified baseline |
+| 目录 | 命令 | 已验证结果 |
 | --- | --- | --- |
-| `backend/` | `uv run --python 3.12 pytest -v` | 130 passed |
-| `feishu-mock/` | `uv run --python 3.12 pytest -v` | 17 passed |
-| `frontend/` | `pnpm test && pnpm typecheck && pnpm build` | 67 passed, type check and standalone build passed |
-| Repository root | `python3 -m unittest discover -s scripts -v` | 27 passed |
-| Repository root | `python3 scripts/check_release_bundle.py` | 8 checks passed |
+| `backend/` | `uv run --python 3.12 pytest -v` | 130 项测试通过 |
+| `feishu-mock/` | `uv run --python 3.12 pytest -v` | 17 项测试通过 |
+| `frontend/` | `pnpm test && pnpm typecheck && pnpm build` | 67 项测试通过，类型检查和独立构建通过 |
+| 仓库根目录 | `python3 -m unittest discover -s scripts -v` | 27 项测试通过 |
+| 仓库根目录 | `python3 scripts/check_release_bundle.py` | 8 项检查通过 |
 
-## Engineering summary
+## 工程总结
 
-Total actual development time was approximately 6 hours. Release improvements cover clause-scoped refund claim validation, sanitized model diagnostics, incremental SSE through the standalone Next.js proxy, and processing that persists results after browser disconnects. See the [engineering issue log](docs/logs/engineering-issues.md) and [project status](docs/status.md).
+项目总投入约 **6 小时**。Codex 协助项目规划、起草 BRD、PRD、ADR 和规格文档，并协助录制演示。Claude 协助交付复核。
 
-Open verification items include a live host Ollama run and live OIDC and SMTP integration for the optional enterprise pilot.
+交付前的改进包括按分句校验退款结论、对模型诊断信息做脱敏、通过独立部署的 Next.js 代理转发增量 SSE，以及在浏览器断开后继续处理并保存结果。参见[工程问题记录](docs/logs/engineering-issues.md)和[项目状态](docs/status.md)。
 
-## Optional extensions
+待验证项包括在宿主机上实际运行 Ollama，以及可选企业试点对接真实 OIDC 和 SMTP 服务。
 
-- **Observability.** The [observability profile](docs/development.md#root-docker-compose) enables Phoenix and OpenTelemetry traces with `--profile observability`.
-- **Enterprise access.** Use `docker-compose.enterprise.yml` with the base Compose file for OIDC, mailbox verification, and strict sandbox order access. See the [enterprise setup guide](docs/enterprise-access.md).
+## 可选功能
+
+- **可观测性。** 使用 `--profile observability` 启用 Phoenix 和 OpenTelemetry 追踪。参见[可观测性配置](docs/development.md#root-docker-compose)。
+- **企业访问。** 结合基础 Compose 文件与 `docker-compose.enterprise.yml`，启用 OIDC、邮箱验证和严格的沙箱订单访问控制。参见[企业访问配置指南](docs/enterprise-access.md)。
