@@ -25,7 +25,7 @@ cp .env.example .env
 | --- | --- |
 | `MODEL_BASE_URL` | 使用 DeepSeek 时填写 `https://api.deepseek.com`，也可填写支持工具调用且兼容 OpenAI API 的服务地址 |
 | `MODEL_API_KEY` | 在本地 `.env` 中填写服务商提供的密钥 |
-| `MODEL_NAME` | 已验证的 DeepSeek 工作流使用 `deepseek-flash` |
+| `MODEL_NAME` | `deepseek-flash`（DeepSeek V4.1 Flash，DS4.1F） |
 | `FEISHU_WEBHOOK_URL` | 本地模拟器使用 `http://feishu-mock:9000/webhook` |
 | `ANALYSIS_DEADLINE_SECONDS` | 可选的分析时限，默认 20 秒 |
 | `NOTIFICATION_DEADLINE_SECONDS` | 可选的 Webhook 通知时限，默认 6.0 秒，最长 10 秒 |
@@ -34,7 +34,9 @@ cp .env.example .env
 docker compose up --build
 ```
 
-端到端流程已通过 DeepSeek 的 OpenAI 兼容 API 使用 `deepseek-flash` 验证。后端容器将 `host.docker.internal` 映射到宿主机网关，方便访问本地模型服务。如果在宿主机运行 Ollama，请使用 `http://host.docker.internal:11434/v1` 并选择支持工具调用的模型。宿主机 Ollama 的实际运行兼容性仍待验证。
+调试和端到端验收使用 DeepSeek 官方 OpenAI 兼容 API。验收时配置 `MODEL_BASE_URL=https://api.deepseek.com` 和 `MODEL_NAME=deepseek-flash`。该 API 模型标识在验收期间对应的具体版本为 `DeepSeek-V4.1-Flash-1017`。参见[DeepSeek 官方模型说明](https://api-docs.deepseek.com/quick_start/pricing/)。
+
+后端容器将 `host.docker.internal` 映射到宿主机网关，方便访问本地模型服务。如果在宿主机运行 Ollama，请使用 `http://host.docker.internal:11434/v1` 并选择支持工具调用的模型。宿主机 Ollama 的实际运行兼容性仍待验证。
 
 | 入口 | 用途 |
 | --- | --- |
