@@ -4,6 +4,10 @@
  * fabricates tickets, never runs on import, and rejects concurrent runs.
  */
 import {
+  getDemoQuickFillPreset,
+  type DemoQuickFillPresetId,
+} from "./demoPresets.ts";
+import {
   AMBIGUOUS_TRANSPORT_ERROR_NAME,
   type CreateTicketPayload,
   type CreateTicketResult,
@@ -62,23 +66,25 @@ export interface DemoSampleIntakeOptions {
 export const DEMO_SAMPLE_BUSY_MESSAGE =
   "示例提交正在进行中，请等待当前批次完成。";
 
+function paymentSample(
+  key: DemoSampleKey,
+  presetId: DemoQuickFillPresetId,
+): DemoSampleDefinition {
+  const preset = getDemoQuickFillPreset(presetId);
+  return {
+    key,
+    label: preset.label,
+    orderId: key,
+    customerName: preset.customerName,
+    customerEmail: preset.customerEmail,
+    description: preset.description,
+  };
+}
+
+/** Admin shortcut order: the A1002 duplicate charge, then the A1001 single charge. */
 export const DEMO_SAMPLES: readonly DemoSampleDefinition[] = [
-  {
-    key: "A1002",
-    label: "重复扣款",
-    orderId: "A1002",
-    customerName: "示例客户",
-    customerEmail: "demo@example.test",
-    description: "订单 A1002 疑似重复扣款，请协助核查。",
-  },
-  {
-    key: "A1001",
-    label: "单笔扣款",
-    orderId: "A1001",
-    customerName: "示例客户",
-    customerEmail: "demo@example.test",
-    description: "订单 A1001 疑似重复扣款，请协助核查。",
-  },
+  paymentSample("A1002", "duplicate_charge_a1002"),
+  paymentSample("A1001", "duplicate_charge_a1001"),
 ];
 
 let activeRun = false;
@@ -108,6 +114,11 @@ function stepRecord(
 /** Returns a fresh pending-step snapshot for the two demo samples. */
 export function createDemoSampleSteps(): DemoSampleStep[] {
   return DEMO_SAMPLES.map((sample) => stepRecord(sample, "pending"));
+}
+
+/** Success label for one demo step; the ticket number comes from the real receipt. */
+export function demoSampleAcceptedLabel(ticketNo: string | null): string {
+  return ticketNo ? `已受理 #${ticketNo}` : "已受理（未返回工单号）";
 }
 
 /** True while a demo sample intake run is in flight in this browser session. */

@@ -189,3 +189,41 @@ Recorded confirmed development time (6 hours) in `README.md` and added provider/
 
 ### Verification
 `python3 scripts/check_release_bundle.py` reported all 8 checks passing with exit `0`. `python3 -m unittest discover -s scripts -v` ran 27 tests (`OK`), including 11 fixture-repository cases for missing/untracked lockfiles, missing or populated `.env.example` values, tracked secret/local artifacts, a dirty build-info file, and non-Git directories. The documented `git archive` command only packages committed content.
+
+---
+
+## ENG-010: Sandbox Fixture Realism and Shared Demo Quick-Fill Refresh
+
+- **Date:** 2026-11-28
+- **Severity:** Low (Demo Data / Sample Realism)
+- **Area:** `backend/app/db.py`, `backend/tests/test_sandbox_fixtures.py`, `backend/tests/test_engine_and_admin.py`, `frontend/src/lib/demoPresets.ts`, `frontend/src/lib/demoPresets.test.ts`, `frontend/src/lib/demoSampleRunner.ts`, `frontend/src/components/CustomerSubmitForm.tsx`, `frontend/src/components/AdminTicketTable.tsx`, `frontend/src/components/CompareTickets.tsx`
+- **Status:** Resolved
+
+### Symptom
+The sandbox dataset exposed only `A1001` (one CNY 199 success) and `A1002` (two CNY 299 successes). Every quick fill used the same `示例客户` / `demo@example.test` contact, the customer and admin entry points hardcoded different payment copy, and the four presets did not cover a body-only missing order, a multi-site technical outage, a new fulfillment state, or a failed-then-successful payment history.
+
+### Root Cause
+Fixtures and demo presets were originally sized for the two walkthrough anchors (ADR-010 context), and the preset definitions were duplicated inline in the customer form and the admin sample runner.
+
+### Resolution
+Seed 12 read-only sandbox orders and 15 payment rows idempotently with `INSERT OR IGNORE`, preserving `A1001`/`A1002`, the absent `A9999`, the three department mappings, and the enterprise ownership boundary. Each order uses one currency because `query_payment` sums successful amounts. The final seed facts are:
+
+| Order | Status | Payments |
+| --- | --- | --- |
+| `A1001` | 已发货 | 1 success, CNY 199.00 |
+| `A1002` | 待发货 | 2 successes, CNY 299.00 each |
+| `A1003` | 已发货 | 1 success, CNY 459.00 |
+| `A1004` | 待发货 | 1 success, CNY 129.00 |
+| `A1005` | 已发货 | 1 success, CNY 689.00 |
+| `A1006` | 已发货 | 1 success, CNY 259.00 |
+| `A1007` | 待发货 | 1 success, CNY 328.00 |
+| `A1008` | 已发货 | 1 success, USD 79.99 |
+| `A1009` | 待发货 | 1 success, CAD 54.50 |
+| `A1010` | 已发货 | 1 success, USD 120.00 |
+| `A1011` | 已发货 | `FAILED` then `SUCCESS`, USD 69.99 |
+| `A1012` | 待发货 | `FAILED` then `SUCCESS`, CNY 889.00 |
+
+Replace the duplicate inline presets with one `demoPresets` module: five editable demo-only quick fills (bulk purchase, `A1002` duplicate, `A1001` single charge, body-only `A9999` logistics, multi-site checkout outage) using distinct fictional names and `@example.test` addresses. The admin empty-queue runner derives its A1002/A1001 payloads from the same presets, the payment writing hint is shared, successful progress reads `已受理 #<ticket_no>`, and the empty-state copy names the alert and result-visibility behavior. Quick fills remain one-click fill only; submission stays a separate explicit action.
+
+### Verification
+`backend/.venv/bin/pytest -q` (`130 passed`), `feishu-mock` (`17 passed`), `pnpm test` (`67 passed`), `pnpm typecheck`, `pnpm build`, `python3 -m unittest discover -s scripts -v` (`27 passed`), and `python3 scripts/check_release_bundle.py` (8/8) all exited `0`. A live clean-volume run on `deepseek-flash` verified repeat seeding (12 orders / 15 payments / 3 departments with zero tickets), the admin shortcut (A1002 high `SENT` + one alert, then A1001 medium `NONE`, progress `已受理 #…`), bulk purchase (low/support/no alert), body-only `A9999` (`BODY`, truthful `订单不存在`, medium/support/no alert), multi-site checkout 502 (high/tech/`SENT`, second alert), `A1004` (`待发货`), `A1011` (two attempts, one success, 69.99 USD, medium, no alert), and conflicting A1001/A1002 with an explicit A1001 confirmation (`CONFIRMED`, effective A1001, medium, no alert). Enterprise-mocked pages hid both demo entrances and issued no intake POST or `/receiver/mode` request.

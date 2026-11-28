@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { ArrowUpRight, Loader2, Sparkles } from "lucide-react";
-import type { DemoSampleStep } from "@/lib/demoSampleRunner";
+import {
+  demoSampleAcceptedLabel,
+  type DemoSampleStep,
+} from "@/lib/demoSampleRunner";
 import { formatShortDateTime, truncateSummary } from "@/lib/format";
 import type { AdminTicketListItem, AuthMode } from "@/lib/types";
 import {
@@ -37,7 +40,7 @@ export function AdminTicketTable({
             系统已就绪，当前暂无工单
           </h2>
           <p className="mx-auto mt-2 max-w-xl text-xs leading-relaxed text-ink-secondary">
-            沙箱订单（A1001 / A1002）与处理部门已自动预置，可前往客户门户提交首张工单以体验完整 AI 查证与分流流程。
+            12 笔沙箱订单与支付数据及处理部门已自动预置，可前往客户门户提交首张工单以体验完整 AI 查证与分流流程。
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             <Link href="/" className="btn-primary">
@@ -57,7 +60,7 @@ export function AdminTicketTable({
                 <span>一键生成 2 张真实模型示例工单</span>
               </p>
               <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
-                按顺序向真实受理接口提交订单 A1002（重复扣款）与 A1001（单笔扣款），会实际调用模型并产生通知记录。
+                仅在你点击后，按顺序向真实受理接口提交订单 A1002（疑似重复扣款）与 A1001（单笔扣款），会实际调用模型并生成真实工单；符合高优条件的案例将触发仿真飞书告警，研判与通知结果可在下方列表及详情页查看。
               </p>
               <button
                 type="button"
@@ -215,8 +218,7 @@ const DEMO_STEP_STATUS_META: Record<
   running: { className: "text-celadon", text: () => "提交中" },
   succeeded: {
     className: "text-[#3B6757]",
-    text: (step) =>
-      step.ticketNo ? `已完成 #${step.ticketNo}` : "已完成（未返回工单号）",
+    text: (step) => demoSampleAcceptedLabel(step.ticketNo),
   },
   failed: {
     className: "text-[#9B3B33]",

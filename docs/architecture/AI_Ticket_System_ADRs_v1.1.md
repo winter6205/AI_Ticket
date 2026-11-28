@@ -439,3 +439,5 @@ Decision.
 
 Consequences. Acceptance runs and clean-volume deployments retain deterministic zero-ticket startup and reproducible builds. Demo operators landing on `/admin` can populate real comparative tickets in one click without leaving the workbench, accepting real LLM latency and token usage only when explicitly requested.
 
+Amendment (2026-11-28). Expand the idempotent sandbox fixture dataset from two anchor orders to 12 read-only orders (`A1001`–`A1012`) covering shipped and awaiting-shipment fulfillment in CNY, USD, and CAD, including two failed-then-successful payment histories. `A1001`, `A1002`, and the absent `A9999` remain walkthrough anchors, each order keeps one currency because `query_payment` sums successful amounts, and the zero-ticket startup, live-model-only intake, and enterprise omission invariants are unchanged. The customer demo quick-fill set grows to five editable scenarios whose `A1002`/`A1001` payment inputs are shared verbatim with the admin empty-queue sample runner.
+

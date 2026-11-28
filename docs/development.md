@@ -21,7 +21,7 @@
   ```bash
   docker compose --profile observability down
   ```
-- Perform a clean reset removing the `ticket_data` SQLite volume (re-seeds departments and `A1001`/`A1002` fixtures with 0 tickets):
+- Perform a clean reset removing the `ticket_data` SQLite volume (re-seeds departments and the 12-order sandbox fixture dataset with 0 tickets):
   ```bash
   docker compose down -v && docker compose up --build
   ```

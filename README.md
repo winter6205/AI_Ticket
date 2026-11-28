@@ -2,7 +2,7 @@
 
 AI Ticket is a single-host support workbench. A customer submits a request and receives a ticket number. The system checks order and payment evidence, routes the ticket to a department, and alerts staff when the case is urgent. An operator reviews the evidence, publishes a reply, and updates the status. The customer can look up both from the same portal.
 
-The demo uses sandbox data. Order A1002 has two successful ¥299 charges and qualifies for an urgent after-sales alert. A1001 has one successful ¥199 charge and stays at medium priority for manual verification when the customer reports a duplicate charge.
+The demo uses read-only sandbox data: 12 orders across CNY, USD, and CAD, including shipped and awaiting-shipment fulfillments, failed-then-successful payment histories, and the missing `A9999` case. Order A1002 has two successful ¥299 charges and qualifies for an urgent after-sales alert. A1001 has one successful ¥199 charge and stays at medium priority for manual verification when the customer reports a duplicate charge.
 
 ## How it works
 
@@ -64,15 +64,15 @@ Run each command from the directory listed.
 
 | Directory | Command | Verified baseline |
 | --- | --- | --- |
-| `backend/` | `uv run --python 3.12 pytest -v` | 124 passed |
+| `backend/` | `uv run --python 3.12 pytest -v` | 130 passed |
 | `feishu-mock/` | `uv run --python 3.12 pytest -v` | 17 passed |
-| `frontend/` | `pnpm test && pnpm typecheck && pnpm build` | 61 passed, type check and standalone build passed |
+| `frontend/` | `pnpm test && pnpm typecheck && pnpm build` | 67 passed, type check and standalone build passed |
 | Repository root | `python3 -m unittest discover -s scripts -v` | 27 passed |
 | Repository root | `python3 scripts/check_release_bundle.py` | 8 checks passed |
 
 ## Engineering summary
 
-Total actual development time was approximately 6 hours. Development used Codex for implementation and review, Serena for code navigation, and Playwright for browser verification and capture. Release improvements cover clause-scoped refund claim validation, sanitized model diagnostics, incremental SSE through the standalone Next.js proxy, and processing that persists results after browser disconnects. See the [engineering issue log](docs/logs/engineering-issues.md) and [project status](docs/status.md).
+Total actual development time was approximately 6 hours. Release improvements cover clause-scoped refund claim validation, sanitized model diagnostics, incremental SSE through the standalone Next.js proxy, and processing that persists results after browser disconnects. See the [engineering issue log](docs/logs/engineering-issues.md) and [project status](docs/status.md).
 
 Open verification items include a live host Ollama run and live OIDC and SMTP integration for the optional enterprise pilot.
 

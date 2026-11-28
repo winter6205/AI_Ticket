@@ -221,7 +221,20 @@ def test_kpi_tracks_unknown_usage_and_cost_alongside_filters_and_sandbox_seeds(
             row["order_id"]: row["status"]
             for row in conn.execute("SELECT order_id, status FROM mock_orders").fetchall()
         }
-        assert orders == {"A1001": "已发货", "A1002": "待发货"}
+        assert orders == {
+            "A1001": "已发货",
+            "A1002": "待发货",
+            "A1003": "已发货",
+            "A1004": "待发货",
+            "A1005": "已发货",
+            "A1006": "已发货",
+            "A1007": "待发货",
+            "A1008": "已发货",
+            "A1009": "待发货",
+            "A1010": "已发货",
+            "A1011": "已发货",
+            "A1012": "待发货",
+        }
         payments = conn.execute(
             "SELECT order_id, amount_cents, currency, status FROM mock_payments ORDER BY id"
         ).fetchall()
@@ -229,6 +242,18 @@ def test_kpi_tracks_unknown_usage_and_cost_alongside_filters_and_sandbox_seeds(
             ("A1001", 19900, "CNY", "SUCCESS"),
             ("A1002", 29900, "CNY", "SUCCESS"),
             ("A1002", 29900, "CNY", "SUCCESS"),
+            ("A1003", 45900, "CNY", "SUCCESS"),
+            ("A1004", 12900, "CNY", "SUCCESS"),
+            ("A1005", 68900, "CNY", "SUCCESS"),
+            ("A1006", 25900, "CNY", "SUCCESS"),
+            ("A1007", 32800, "CNY", "SUCCESS"),
+            ("A1008", 7999, "USD", "SUCCESS"),
+            ("A1009", 5450, "CAD", "SUCCESS"),
+            ("A1010", 12000, "USD", "SUCCESS"),
+            ("A1011", 6999, "USD", "FAILED"),
+            ("A1011", 6999, "USD", "SUCCESS"),
+            ("A1012", 88900, "CNY", "FAILED"),
+            ("A1012", 88900, "CNY", "SUCCESS"),
         ]
 
     fake_analyzer.queue_outcome(

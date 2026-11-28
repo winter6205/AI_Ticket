@@ -26,6 +26,7 @@ import {
   fetchAdminTicketDetail,
   generateSubmissionId,
 } from "@/lib/api";
+import { getDemoQuickFillPreset } from "@/lib/demoPresets";
 import { formatDateTime } from "@/lib/format";
 import { extractOrderCandidates } from "@/lib/orderParser";
 import type {
@@ -262,15 +263,15 @@ function ComparisonSideCard({
   );
 }
 
+const PAYMENT_DEMO_PRESET = getDemoQuickFillPreset("duplicate_charge_a1002");
+
 /**
  * Side-by-side order comparison workbench using real public submissions and 5-step AI pipelines.
  */
 export function CompareTickets() {
-  const [description, setDescription] = useState(
-    "订单 A1002 疑似重复扣款，请协助核查。",
-  );
-  const [name, setName] = useState("示例客户");
-  const [email, setEmail] = useState("demo@example.test");
+  const [description, setDescription] = useState(PAYMENT_DEMO_PRESET.description);
+  const [name, setName] = useState(PAYMENT_DEMO_PRESET.customerName);
+  const [email, setEmail] = useState(PAYMENT_DEMO_PRESET.customerEmail);
   const [firstOrder, setFirstOrder] = useState("A1002");
   const [secondOrder, setSecondOrder] = useState("A1001");
   const [sides, setSides] = useState<ComparisonSide[]>([]);

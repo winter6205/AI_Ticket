@@ -151,8 +151,8 @@ Keep the three LangGraph nodes inside AnalyzerSeam with recursion_limit=8 and at
 | 表名 | 核心字段清单 | 索引与约束说明 |
 | --- | --- | --- |
 | departments | id (PK: tech/after_sales/support), name, default_assignee, ai_category_key | 启动幂等预置三条部门映射；支撑默认路由与管理端下拉列表。 |
-| mock_orders | order_id (PK), status, updated_at | 启动幂等预置 A1001（已发货）、A1002（待发货）；不预置 A9999。 |
-| mock_payments | id (PK), order_id (INDEX), amount_cents, currency, status, paid_at | 启动幂等预置 A1001（1 笔 ¥199）、A1002（2 笔各 ¥299）。 |
+| mock_orders | order_id (PK), status, updated_at | 启动幂等预置 12 笔沙箱订单（A1001–A1012）：A1001（已发货）、A1002（待发货）为固定锚点，其余覆盖已发货/待发货与 CNY/USD/CAD 组合；不预置 A9999。 |
+| mock_payments | id (PK), order_id (INDEX), amount_cents, currency, status, paid_at | 启动幂等预置 15 条支付流水：A1001（1 笔成功 ¥199）、A1002（2 笔成功各 ¥299）、A1011/A1012（各 1 笔失败后 1 笔成功）；每单仅使用一种币种。 |
 | tickets | id (PK), ticket_no (UNIQUE), submission_id (UNIQUE), submission_fingerprint, customer_name, customer_email, submitted_order_id, effective_order_id, order_source, description, status, ai_category, ai_priority, ai_summary, ai_suggestion, analysis_status, analysis_error, latest_run_id, department_id, assignee_name, assignee_overridden, notification_status (NONE/SENDING/SENT/FAILED/UNKNOWN), notification_error, public_reply, public_reply_at, created_at, updated_at | 复合查询索引 (ticket_no, customer_email) 加速客户隔离查询；latest_run_id 关联最新分析快照。 |
 | analysis_runs | id (PK), ticket_id (FK), run_no, trigger_type (AUTO/MANUAL), status (SUCCEEDED/FAILED), model_name, category, priority, summary, suggestion, error_message, prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd, latency_ms, created_at | 唯一约束 (ticket_id, run_no)；Retain every run and completed tool call. Usage and estimated cost allow NULL. |
 | tool_calls | id (PK), run_id (FK), ticket_id (FK), seq_no, tool_name, arguments_json, result_json, latency_ms, created_at | 按 run_id 聚合展示单次分析期间的工具调用链。 |

@@ -26,6 +26,11 @@ import {
   generateSubmissionId,
   resendVerification,
 } from "@/lib/api";
+import {
+  DEMO_QUICK_FILL_PRESETS,
+  type DemoQuickFillPreset,
+  type DemoScenarioKey,
+} from "@/lib/demoPresets";
 import { formatDateTime } from "@/lib/format";
 import {
   extractOrderCandidates,
@@ -37,10 +42,8 @@ import { StatusBadge } from "./Badges";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-type ScenarioKey = "order_payment" | "technical" | "general";
-
 interface ScenarioOption {
-  key: ScenarioKey;
+  key: DemoScenarioKey;
   title: string;
   summary: string;
   orderBadge: string;
@@ -56,7 +59,7 @@ const SCENARIO_OPTIONS: readonly ScenarioOption[] = [
     summary: "重复扣款、退款进度、订单状态异常",
     orderBadge: "推荐填写，便于自动核查订单与付款",
     descriptionPlaceholder:
-      "请描述订单支付异常、重复扣款或退款进度情况，例如：订单 A1002 疑似重复扣款，请协助核查（不少于 5 个字符）…",
+      "请描述扣款或订单支付异常，并尽量填写订单号（如 A1002），便于自动核查支付流水（不少于 5 个字符）…",
     emphasizeOrder: true,
     Icon: CreditCard,
   },
@@ -79,55 +82,6 @@ const SCENARIO_OPTIONS: readonly ScenarioOption[] = [
       "请描述您想咨询的产品功能、账户设置或服务规则问题（不少于 5 个字符）…",
     emphasizeOrder: false,
     Icon: HelpCircle,
-  },
-];
-
-interface DemoQuickFillPreset {
-  id: string;
-  label: string;
-  scenario: ScenarioKey;
-  customerName: string;
-  customerEmail: string;
-  orderId: string;
-  description: string;
-}
-
-const DEMO_QUICK_FILL_PRESETS: readonly DemoQuickFillPreset[] = [
-  {
-    id: "general",
-    label: "普通咨询",
-    scenario: "general",
-    customerName: "示例客户",
-    customerEmail: "demo@example.test",
-    orderId: "",
-    description: "批量采购有优惠吗？",
-  },
-  {
-    id: "a1002",
-    label: "订单 A1002 重复扣款",
-    scenario: "order_payment",
-    customerName: "示例客户",
-    customerEmail: "demo@example.test",
-    orderId: "A1002",
-    description: "订单 A1002 疑似重复扣款，请协助核查。",
-  },
-  {
-    id: "a1001",
-    label: "订单 A1001 单笔扣款",
-    scenario: "order_payment",
-    customerName: "示例客户",
-    customerEmail: "demo@example.test",
-    orderId: "A1001",
-    description: "订单 A1001 疑似重复扣款，请协助核查。",
-  },
-  {
-    id: "a9999",
-    label: "订单 A9999（不存在）",
-    scenario: "order_payment",
-    customerName: "示例客户",
-    customerEmail: "demo@example.test",
-    orderId: "A9999",
-    description: "请问订单 A9999 现在发货了吗？",
   },
 ];
 
@@ -154,7 +108,7 @@ export function CustomerSubmitForm({ onGoToLookup }: CustomerSubmitFormProps) {
 
   const [submissionId, setSubmissionId] = useState<string>("");
   const [selectedScenario, setSelectedScenario] =
-    useState<ScenarioKey>("order_payment");
+    useState<DemoScenarioKey>("order_payment");
   const [customerName, setCustomerName] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
   const [orderId, setOrderId] = useState("");

@@ -539,7 +539,17 @@
           <tbody>
             <tr><td><code>A1001</code></td><td>已发货</td><td>1 笔成功，¥199</td></tr>
             <tr><td><code>A1002</code></td><td>待发货</td><td>2 笔成功，各 ¥299</td></tr>
-            <tr><td><code>A9999</code></td><td>—</td><td>返回“订单不存在”</td></tr>
+            <tr><td><code>A1003</code></td><td>已发货</td><td>1 笔成功，¥459</td></tr>
+            <tr><td><code>A1004</code></td><td>待发货</td><td>1 笔成功，¥129</td></tr>
+            <tr><td><code>A1005</code></td><td>已发货</td><td>1 笔成功，¥689</td></tr>
+            <tr><td><code>A1006</code></td><td>已发货</td><td>1 笔成功，¥259</td></tr>
+            <tr><td><code>A1007</code></td><td>待发货</td><td>1 笔成功，¥328</td></tr>
+            <tr><td><code>A1008</code></td><td>已发货</td><td>1 笔成功，$79.99</td></tr>
+            <tr><td><code>A1009</code></td><td>待发货</td><td>1 笔成功，C$54.50</td></tr>
+            <tr><td><code>A1010</code></td><td>已发货</td><td>1 笔成功，$120.00</td></tr>
+            <tr><td><code>A1011</code></td><td>已发货</td><td>1 笔失败后 1 笔成功，$69.99</td></tr>
+            <tr><td><code>A1012</code></td><td>待发货</td><td>1 笔失败后 1 笔成功，¥889</td></tr>
+            <tr><td><code>A9999</code></td><td>—</td><td>未预置，查询返回“订单不存在”</td></tr>
           </tbody>
         </table>
       </div>
@@ -1045,8 +1055,8 @@
           <tr><td><code>notification_attempts</code></td><td>id, ticket_id, event_type, trigger_type, destination_id, payload_text, status, http_status, error_message, latency_ms, created_at</td><td>记录每一次告警外呼明细，支持按 <code>event_type</code> 扩展多通道。</td></tr>
           <tr><td><code>ticket_events</code></td><td>id, ticket_id, event_type, payload_json, created_at</td><td>统一追加写事件审计流（建单、状态变更、改派、公开回复、重析、重试）。</td></tr>
           <tr><td><code>departments</code></td><td>id, name, default_assignee, ai_category_key</td><td>启动幂等预置：tech / after_sales / support 三组默认映射。</td></tr>
-          <tr><td><code>mock_orders</code></td><td>order_id, status, updated_at</td><td>启动幂等预置 A1001（已发货）、A1002（待发货）。</td></tr>
-          <tr><td><code>mock_payments</code></td><td>id, order_id, amount_cents, currency, status, paid_at</td><td>启动幂等预置 A1001（1 笔 ¥199）、A1002（2 笔各 ¥299）。</td></tr>
+          <tr><td><code>mock_orders</code></td><td>order_id, status, updated_at</td><td>启动幂等预置 12 笔只读订单 A1001–A1012（已发货/待发货），A1001、A1002 为固定锚点；不预置 A9999。</td></tr>
+          <tr><td><code>mock_payments</code></td><td>id, order_id, amount_cents, currency, status, paid_at</td><td>启动幂等预置 15 条支付流水（CNY/USD/CAD，每单一种币种）：A1001 一笔 ¥199、A1002 两笔各 ¥299、A1011/A1012 各一笔失败后一笔成功。</td></tr>
         </tbody>
       </table>
     </div>

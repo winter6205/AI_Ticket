@@ -15,11 +15,6 @@
 - [Development workflow](development.md)
 - [Project status](status.md)
 - [Engineering issue log](logs/engineering-issues.md)
-- [Phase 1 (P0) implementation plan](../plans/p0-interactive-triage-ui.md)
-- [Phase 2 (P1) implementation plan](../plans/p1-live-stream-and-fault-controls.md)
-- [Phase 3 (P2) release closeout handoff](../plans/p3-release-closeout-handoff.md)
-- [Phase 4 (P3) demo usability and packaging polish plan](../plans/p4-demo-usability-and-packaging-polish.md)
-- [Walkthrough integration and acceptance plan](../plans/product-walkthrough-integration.md)
 - [Architecture rules](../.claude/rules/architecture.md)
 - [Documentation and references](../.claude/rules/references.md)
 

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { getDemoQuickFillPreset } from "./demoPresets.ts";
 import {
   DEMO_SAMPLES,
   createDemoSampleSteps,
+  demoSampleAcceptedLabel,
   isDemoSampleRunActive,
   runDemoSampleIntake,
 } from "./demoSampleRunner.ts";
@@ -42,16 +44,23 @@ function ticketResult(
 }
 
 describe("demo sample definitions", () => {
-  it("defines A1002 then A1001 with backend-valid demo contact payloads and pending steps", () => {
+  it("defines A1002 then A1001 with the shared customer payment presets and pending steps", () => {
     assert.deepEqual(
       DEMO_SAMPLES.map((sample) => sample.key),
       ["A1002", "A1001"],
     );
+    const presets = {
+      A1002: getDemoQuickFillPreset("duplicate_charge_a1002"),
+      A1001: getDemoQuickFillPreset("duplicate_charge_a1001"),
+    };
     for (const sample of DEMO_SAMPLES) {
+      const preset = presets[sample.key];
       assert.equal(sample.orderId, sample.key);
-      assert.equal(sample.customerName, "示例客户");
-      assert.equal(sample.customerEmail, "demo@example.test");
-      assert.ok(sample.description.includes(sample.orderId));
+      assert.equal(sample.customerName, preset.customerName);
+      assert.equal(sample.customerEmail, preset.customerEmail);
+      assert.equal(sample.description, preset.description);
+      assert.equal(preset.orderId, sample.key);
+      assert.ok(sample.customerEmail.endsWith("@example.test"));
       assert.ok(sample.description.length >= 5 && sample.description.length <= 2000);
       assert.ok(sample.customerName.length >= 1 && sample.customerName.length <= 64);
       assert.ok(sample.orderId.length <= 32);
@@ -66,6 +75,13 @@ describe("demo sample definitions", () => {
       ],
     );
     assert.notEqual(createDemoSampleSteps(), steps);
+  });
+});
+
+describe("demo sample progress copy", () => {
+  it("labels an accepted sample with its real ticket number", () => {
+    assert.equal(demoSampleAcceptedLabel("TKT-20261128-0001"), "已受理 #TKT-20261128-0001");
+    assert.equal(demoSampleAcceptedLabel(null), "已受理（未返回工单号）");
   });
 });
 
@@ -89,8 +105,8 @@ describe("runDemoSampleIntake", () => {
       calls.map((payload) => payload.order_id),
       ["A1002", "A1001"],
     );
-    assert.equal(calls[0].customer_name, "示例客户");
-    assert.equal(calls[0].customer_email, "demo@example.test");
+    assert.equal(calls[0].customer_name, DEMO_SAMPLES[0].customerName);
+    assert.equal(calls[0].customer_email, DEMO_SAMPLES[0].customerEmail);
     assert.equal(calls[0].description, DEMO_SAMPLES[0].description);
     assert.equal(calls[1].description, DEMO_SAMPLES[1].description);
 
