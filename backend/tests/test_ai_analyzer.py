@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.ai import (
     AnalysisOutputError,
@@ -791,6 +791,193 @@ class TestPromptAndValidator(unittest.TestCase):
             with self.assertRaises(AnalysisOutputError):
                 validate_and_reconcile(raw, req, [])
 
+    def _payment_claim_outcome(
+        self,
+        summary: str,
+        *,
+        records: list[dict[str, Any]],
+        success_count: int,
+        total_cents: int,
+        currency: str,
+        effective_order_id: str,
+        suggestion: str = "请人工核实。",
+    ) -> Any:
+        request = _make_request(
+            description=f"订单 {effective_order_id} 支付核实",
+            effective_order_id=effective_order_id,
+            order_source="BODY",
+        )
+        calls = [
+            ToolCallRecord(
+                seq_no=1,
+                tool_name="query_payment",
+                arguments={"order_id": effective_order_id},
+                result={
+                    "exists": True,
+                    "order_id": effective_order_id,
+                    "records": records,
+                    "successful_payment_count": success_count,
+                    "total_success_amount_cents": total_cents,
+                    "currency": currency,
+                },
+                latency_ms=3,
+            )
+        ]
+        raw = json.dumps(
+            {
+                "category": "支付与退款",
+                "priority": "中",
+                "summary": summary,
+                "suggestion": suggestion,
+            },
+            ensure_ascii=False,
+        )
+        return validate_and_reconcile(raw, request, calls)
+
+    def test_payment_count_and_total_claims_must_match_verified_evidence(self) -> None:
+        single_success = [{"id": 1, "amount_cents": 19900, "currency": "CNY", "status": "SUCCESS"}]
+
+        def check_single(summary: str) -> Any:
+            return self._payment_claim_outcome(
+                summary,
+                records=single_success,
+                success_count=1,
+                total_cents=19900,
+                currency="CNY",
+                effective_order_id="A1001",
+            )
+
+        for summary in (
+            "订单 A1001 存在三笔付款，合计 ¥999.00。",
+            "订单 A1001 共 3 笔成功支付。",
+            "订单 A1001 支付合计 ¥999.00。",
+            "客户称订单 A1001 有三笔付款，实际合计 ¥999.00。",
+            "未发现异常，订单 A1001 合计 ¥999.00。",
+            "客户称订单正常，但订单 A1001 有三笔付款，合计 ¥999.00。",
+            "订单 A1001 存在十一笔付款。",
+            "订单 A1001 存在十十笔付款。",
+            "未发现异常且合计 ¥999.00。",
+            "未发现异常并且合计 ¥999.00。",
+        ):
+            with self.subTest(summary=summary), self.assertRaises(AnalysisOutputError):
+                check_single(summary)
+
+        for summary in (
+            "订单 A1001 存在 1 笔成功支付，合计 ¥199.00。",
+            "客户反馈订单 A1001 有三笔付款，合计 ¥999.00，请核实。",
+            "未发现订单 A1001 有三笔付款或合计 ¥999.00 的支付记录。",
+            "本次故障共 12 个门店受影响，与订单支付无关。",
+            "共 12 笔订单受到影响。",
+        ):
+            with self.subTest(summary=summary):
+                outcome = check_single(summary)
+                self.assertEqual(outcome.priority, "中")
+
+        per_payment = self._payment_claim_outcome(
+            "订单 A1002 存在 2 笔成功支付，每笔 ¥299.00，合计 ¥598.00。",
+            records=[
+                {"id": 2, "amount_cents": 29900, "currency": "CNY", "status": "SUCCESS"},
+                {"id": 3, "amount_cents": 29900, "currency": "CNY", "status": "SUCCESS"},
+            ],
+            success_count=2,
+            total_cents=59800,
+            currency="CNY",
+            effective_order_id="A1002",
+        )
+        self.assertEqual(per_payment.priority, "中")
+
+        compound = self._payment_claim_outcome(
+            "订单 A1012 存在十一笔成功支付，合计 ¥11.00。",
+            records=[
+                {"id": index, "amount_cents": 100, "currency": "CNY", "status": "SUCCESS"}
+                for index in range(1, 12)
+            ],
+            success_count=11,
+            total_cents=1100,
+            currency="CNY",
+            effective_order_id="A1012",
+        )
+        self.assertEqual(compound.priority, "中")
+
+        failed_then_success = [
+            {"id": 11, "amount_cents": 6999, "currency": "USD", "status": "FAILED"},
+            {"id": 12, "amount_cents": 6999, "currency": "USD", "status": "SUCCESS"},
+        ]
+        allowed = self._payment_claim_outcome(
+            "订单 A1011 共两笔支付记录，其中一笔失败、一笔成功，合计 USD 69.99。",
+            records=failed_then_success,
+            success_count=1,
+            total_cents=6999,
+            currency="USD",
+            effective_order_id="A1011",
+        )
+        self.assertEqual(allowed.priority, "中")
+        with self.assertRaises(AnalysisOutputError):
+            self._payment_claim_outcome(
+                "订单 A1011 存在两笔成功支付，合计 USD 139.98。",
+                records=failed_then_success,
+                success_count=1,
+                total_cents=6999,
+                currency="USD",
+                effective_order_id="A1011",
+            )
+        with self.assertRaises(AnalysisOutputError):
+            self._payment_claim_outcome(
+                "订单 A1011 共两笔成功支付。",
+                records=failed_then_success,
+                success_count=1,
+                total_cents=6999,
+                currency="USD",
+                effective_order_id="A1011",
+            )
+
+    def test_shipment_claims_must_match_verified_order_status(self) -> None:
+        def check(effective_order_id: str, status: str, summary: str) -> Any:
+            request = _make_request(
+                description=f"订单 {effective_order_id} 物流进度",
+                effective_order_id=effective_order_id,
+                order_source="BODY",
+            )
+            calls = [
+                ToolCallRecord(
+                    seq_no=1,
+                    tool_name="query_order",
+                    arguments={"order_id": effective_order_id},
+                    result={"exists": True, "order_id": effective_order_id, "status": status},
+                    latency_ms=2,
+                )
+            ]
+            raw = json.dumps(
+                {
+                    "category": "其他",
+                    "priority": "中",
+                    "summary": summary,
+                    "suggestion": "请耐心等待。",
+                },
+                ensure_ascii=False,
+            )
+            return validate_and_reconcile(raw, request, calls)
+
+        for order_id, status, summary in (
+            ("A1001", "已发货", "订单 A1001 已发货。"),
+            ("A1002", "待发货", "订单 A1002 待发货。"),
+            ("A1002", "待发货", "客户称订单 A1002 已发货但至今未收到。"),
+            ("A1002", "待发货", "客户询问订单 A1002 是否已发货。"),
+        ):
+            with self.subTest(summary=summary):
+                outcome = check(order_id, status, summary)
+                self.assertEqual(outcome.priority, "中")
+
+        for order_id, status, summary in (
+            ("A1001", "已发货", "订单 A1001 待发货。"),
+            ("A1002", "待发货", "订单 A1002 已发货。"),
+            ("A1002", "待发货", "客户称物流正常，但订单 A1002 已发货。"),
+            ("A1002", "待发货", "未发现异常且订单 A1002 已发货。"),
+        ):
+            with self.subTest(summary=summary), self.assertRaises(AnalysisOutputError) as ctx:
+                check(order_id, status, summary)
+            self.assertIn("contradicts verified order status", str(ctx.exception))
+
 
 class TestLangGraphAnalyzerAdapter(unittest.TestCase):
     """End-to-end deterministic adapter tests over 3-node LangGraph and temp SQLite."""
@@ -845,6 +1032,7 @@ class TestLangGraphAnalyzerAdapter(unittest.TestCase):
             self.assertIsNone(outcome.error_message)
             self.assertEqual(len(outcome.tool_calls), 1)
             self.assertEqual(len(persisted), 1)
+            self.assertEqual(len(fake_model.calls), 2)
             self.assertEqual(outcome.tool_calls[0].tool_name, "query_payment")
             self.assertEqual(outcome.usage.prompt_tokens, 300)
             self.assertEqual(outcome.usage.completion_tokens, 85)
@@ -1045,6 +1233,10 @@ class TestLangGraphAnalyzerAdapter(unittest.TestCase):
                         content="not valid json at all",
                         usage_metadata={"input_tokens": 70, "output_tokens": 15, "total_tokens": 85},
                     ),
+                    AIMessage(
+                        content="still not valid json after revision",
+                        usage_metadata={"input_tokens": 80, "output_tokens": 20, "total_tokens": 100},
+                    ),
                 ]
             )
             adapter = LangGraphAnalyzerAdapter(
@@ -1062,11 +1254,13 @@ class TestLangGraphAnalyzerAdapter(unittest.TestCase):
 
             self.assertFalse(outcome.succeeded)
             self.assertIsNotNone(outcome.error_message)
+            self.assertIn("Malformed JSON output", outcome.error_message or "")
+            self.assertEqual(len(fake_model.calls), 3)
             self.assertEqual(len(outcome.tool_calls), 1)
             self.assertEqual(len(persisted), 1)
-            self.assertEqual(outcome.usage.prompt_tokens, 120)
-            self.assertEqual(outcome.usage.completion_tokens, 25)
-            self.assertEqual(outcome.usage.total_tokens, 145)
+            self.assertEqual(outcome.usage.prompt_tokens, 200)
+            self.assertEqual(outcome.usage.completion_tokens, 45)
+            self.assertEqual(outcome.usage.total_tokens, 245)
 
     def test_infrastructure_error_redacts_api_key_and_keeps_unknown_usage_none(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1097,21 +1291,18 @@ class TestLangGraphAnalyzerAdapter(unittest.TestCase):
             secret = "sk-live-super-secret-token-42"
 
             # 1) Rejected model output containing a secret inside the offending snippet
-            fake_model = _ScriptedFakeModel(
-                [
-                    AIMessage(
-                        content=json.dumps(
-                            {
-                                "category": "支付与退款",
-                                "priority": "中",
-                                "summary": "客户咨询退款进度",
-                                "suggestion": f"凭密钥 {secret} 已为您退款，请查收。",
-                            },
-                            ensure_ascii=False,
-                        )
-                    )
-                ]
+            invalid_output = AIMessage(
+                content=json.dumps(
+                    {
+                        "category": "支付与退款",
+                        "priority": "中",
+                        "summary": "客户咨询退款进度",
+                        "suggestion": f"凭密钥 {secret} 已为您退款，请查收。",
+                    },
+                    ensure_ascii=False,
+                )
             )
+            fake_model = _ScriptedFakeModel([invalid_output, invalid_output])
             adapter = LangGraphAnalyzerAdapter(
                 settings=_make_settings(api_key=secret),
                 db_path=db_path,
@@ -1126,6 +1317,7 @@ class TestLangGraphAnalyzerAdapter(unittest.TestCase):
             self.assertIn("Model output claims an unsupported completed refund", outcome.error_message)
             self.assertNotIn(secret, outcome.error_message)
             self.assertIn("[REDACTED]", outcome.error_message)
+            self.assertEqual(len(fake_model.calls), 2)
             self.assertEqual(len(captured.records), 1)
             logged = captured.records[0].getMessage()
             self.assertIn(req.ticket_no, logged)
@@ -1154,6 +1346,252 @@ class TestLangGraphAnalyzerAdapter(unittest.TestCase):
             self.assertNotIn(secret, huge_logged)
             self.assertIn("[REDACTED]", huge_logged)
             self.assertLessEqual(len(huge_logged), 500)
+
+    def test_rejected_output_is_revised_once_with_error_and_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "test.db")
+            _seed_sandbox_db(db_path)
+            persisted: list[ToolCallRecord] = []
+
+            fake_model = _ScriptedFakeModel(
+                [
+                    AIMessage(
+                        content="",
+                        tool_calls=[
+                            {"name": "query_payment", "args": {"order_id": "A1001"}, "id": "tc_1"}
+                        ],
+                        usage_metadata={"input_tokens": 100, "output_tokens": 20, "total_tokens": 120},
+                    ),
+                    AIMessage(
+                        content=json.dumps(
+                            {
+                                "category": "支付与退款",
+                                "priority": "中",
+                                "summary": "订单 A1001 存在三笔付款，合计 ¥999.00。",
+                                "suggestion": "请核实支付流水。",
+                            },
+                            ensure_ascii=False,
+                        ),
+                        usage_metadata={"input_tokens": 150, "output_tokens": 40, "total_tokens": 190},
+                    ),
+                    AIMessage(
+                        content=json.dumps(
+                            {
+                                "category": "支付与退款",
+                                "priority": "中",
+                                "summary": "订单 A1001 存在 1 笔成功支付，合计 ¥199.00。",
+                                "suggestion": "请人工核实支付流水。",
+                            },
+                            ensure_ascii=False,
+                        ),
+                        usage_metadata={"input_tokens": 200, "output_tokens": 50, "total_tokens": 250},
+                    ),
+                ]
+            )
+            adapter = LangGraphAnalyzerAdapter(
+                settings=_make_settings(),
+                db_path=db_path,
+                llm_factory=lambda _timeout: fake_model,
+            )
+            req = _make_request(
+                description="订单 A1001 支付核实",
+                effective_order_id="A1001",
+                order_source="BODY",
+                on_tool_call=persisted.append,
+            )
+            outcome = adapter.analyze(req)
+
+            self.assertTrue(outcome.succeeded)
+            self.assertIsNone(outcome.error_message)
+            self.assertIn("199.00", outcome.summary or "")
+            self.assertEqual(len(fake_model.calls), 3)
+            self.assertEqual(len(outcome.tool_calls), 1)
+            self.assertEqual(len(persisted), 1)
+            self.assertEqual(outcome.usage.prompt_tokens, 450)
+            self.assertEqual(outcome.usage.completion_tokens, 110)
+            self.assertEqual(outcome.usage.total_tokens, 560)
+
+            revision_messages = fake_model.calls[2]
+            feedback = revision_messages[-1]
+            self.assertIsInstance(feedback, HumanMessage)
+            feedback_text = str(feedback.content)
+            self.assertIn("unsupported payment count", feedback_text)
+            self.assertIn("successful_payment_count", feedback_text)
+            self.assertIn("19900", feedback_text)
+            revision_tool_messages = [
+                message for message in revision_messages if isinstance(message, ToolMessage)
+            ]
+            self.assertEqual(len(revision_tool_messages), 1)
+            self.assertEqual(
+                json.loads(revision_tool_messages[0].content)["successful_payment_count"], 1
+            )
+
+    def test_second_rejection_fails_after_exactly_one_correction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "test.db")
+            _seed_sandbox_db(db_path)
+
+            fake_model = _ScriptedFakeModel(
+                [
+                    AIMessage(
+                        content="",
+                        tool_calls=[
+                            {"name": "query_payment", "args": {"order_id": "A1001"}, "id": "tc_1"}
+                        ],
+                        usage_metadata={"input_tokens": 40, "output_tokens": 10, "total_tokens": 50},
+                    ),
+                    AIMessage(
+                        content=json.dumps(
+                            {
+                                "category": "支付与退款",
+                                "priority": "中",
+                                "summary": "订单 A1001 存在三笔付款，合计 ¥999.00。",
+                                "suggestion": "请核实支付流水。",
+                            },
+                            ensure_ascii=False,
+                        ),
+                        usage_metadata={"input_tokens": 60, "output_tokens": 20, "total_tokens": 80},
+                    ),
+                    AIMessage(
+                        content="still not valid json",
+                        usage_metadata={"input_tokens": 70, "output_tokens": 15, "total_tokens": 85},
+                    ),
+                ]
+            )
+            adapter = LangGraphAnalyzerAdapter(
+                settings=_make_settings(),
+                db_path=db_path,
+                llm_factory=lambda _timeout: fake_model,
+            )
+            outcome = adapter.analyze(
+                _make_request(
+                    description="订单 A1001 支付核实",
+                    effective_order_id="A1001",
+                    order_source="BODY",
+                )
+            )
+
+            self.assertFalse(outcome.succeeded)
+            self.assertEqual(len(fake_model.calls), 3)
+            self.assertIn("Malformed JSON output", outcome.error_message or "")
+            self.assertEqual(len(outcome.tool_calls), 1)
+            self.assertEqual(outcome.usage.prompt_tokens, 170)
+            self.assertEqual(outcome.usage.completion_tokens, 45)
+            self.assertEqual(outcome.usage.total_tokens, 215)
+
+    def test_correction_respects_deadline_and_preserves_completed_tool_audit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "test.db")
+            _seed_sandbox_db(db_path)
+            persisted: list[ToolCallRecord] = []
+
+            def _slow_revision(_messages: list[Any]) -> AIMessage:
+                time.sleep(2.0)
+                return AIMessage(
+                    content=json.dumps(
+                        {
+                            "category": "支付与退款",
+                            "priority": "中",
+                            "summary": "订单 A1001 存在 1 笔成功支付，合计 ¥199.00。",
+                            "suggestion": "请人工核实。",
+                        },
+                        ensure_ascii=False,
+                    )
+                )
+
+            fake_model = _ScriptedFakeModel(
+                [
+                    AIMessage(
+                        content="",
+                        tool_calls=[
+                            {"name": "query_payment", "args": {"order_id": "A1001"}, "id": "tc_1"}
+                        ],
+                        usage_metadata={"input_tokens": 40, "output_tokens": 12, "total_tokens": 52},
+                    ),
+                    AIMessage(
+                        content=json.dumps(
+                            {
+                                "category": "支付与退款",
+                                "priority": "中",
+                                "summary": "订单 A1001 存在三笔付款，合计 ¥999.00。",
+                                "suggestion": "请核实支付流水。",
+                            },
+                            ensure_ascii=False,
+                        ),
+                        usage_metadata={"input_tokens": 70, "output_tokens": 15, "total_tokens": 85},
+                    ),
+                    _slow_revision,
+                ]
+            )
+            adapter = LangGraphAnalyzerAdapter(
+                settings=_make_settings(),
+                db_path=db_path,
+                llm_factory=lambda _timeout: fake_model,
+            )
+            started = time.monotonic()
+            outcome = adapter.analyze(
+                _make_request(
+                    description="订单 A1001 支付核实",
+                    effective_order_id="A1001",
+                    order_source="BODY",
+                    deadline_seconds=1.0,
+                    on_tool_call=persisted.append,
+                )
+            )
+            elapsed = time.monotonic() - started
+
+            self.assertFalse(outcome.succeeded)
+            self.assertLess(elapsed, 1.8)
+            self.assertIn("deadline", (outcome.error_message or "").lower())
+            self.assertEqual(len(outcome.tool_calls), 1)
+            self.assertEqual(len(persisted), 1)
+            self.assertEqual(outcome.usage.total_tokens, 137)
+
+    def test_correction_transport_error_is_not_swallowed_or_retried(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "test.db")
+            _seed_sandbox_db(db_path)
+
+            fake_model = _ScriptedFakeModel(
+                [
+                    AIMessage(
+                        content="",
+                        tool_calls=[
+                            {"name": "query_payment", "args": {"order_id": "A1001"}, "id": "tc_1"}
+                        ],
+                    ),
+                    AIMessage(
+                        content=json.dumps(
+                            {
+                                "category": "支付与退款",
+                                "priority": "中",
+                                "summary": "订单 A1001 存在三笔付款，合计 ¥999.00。",
+                                "suggestion": "请核实支付流水。",
+                            },
+                            ensure_ascii=False,
+                        )
+                    ),
+                    RuntimeError("upstream revision unavailable"),
+                ]
+            )
+            adapter = LangGraphAnalyzerAdapter(
+                settings=_make_settings(),
+                db_path=db_path,
+                llm_factory=lambda _timeout: fake_model,
+            )
+            outcome = adapter.analyze(
+                _make_request(
+                    description="订单 A1001 支付核实",
+                    effective_order_id="A1001",
+                    order_source="BODY",
+                )
+            )
+
+            self.assertFalse(outcome.succeeded)
+            self.assertEqual(len(fake_model.calls), 3)
+            self.assertIn("RuntimeError", outcome.error_message or "")
+            self.assertIn("upstream revision unavailable", outcome.error_message or "")
+            self.assertEqual(len(outcome.tool_calls), 1)
 
     def test_wall_clock_deadline_expiration_preserves_partial_calls_and_ignores_late_result(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1265,16 +1703,29 @@ class TestLangGraphAnalyzerAdapter(unittest.TestCase):
                     tool_calls=[{"name": "query_payment", "args": {"order_id": "A1001"}, "id": "b_7"}],
                     usage_metadata={"input_tokens": 25, "output_tokens": 5, "total_tokens": 30},
                 ),
+                AIMessage(
+                    content=json.dumps(
+                        {
+                            "category": "其他",
+                            "priority": "中",
+                            "summary": "订单 A1001 状态查询完成。",
+                            "suggestion": "请人工核实。",
+                        },
+                        ensure_ascii=False,
+                    ),
+                    usage_metadata={"input_tokens": 30, "output_tokens": 10, "total_tokens": 40},
+                ),
             ]
+            batch_model = _ScriptedFakeModel(batch_steps)
             batch_adapter = LangGraphAnalyzerAdapter(
                 settings=_make_settings(),
                 db_path=db_path,
-                llm_factory=lambda _timeout: _ScriptedFakeModel(batch_steps),
+                llm_factory=lambda _timeout: batch_model,
             )
             batch_outcome = batch_adapter.analyze(_make_request(description="A1001 状态"))
-            self.assertFalse(batch_outcome.succeeded)
+            self.assertTrue(batch_outcome.succeeded)
             self.assertEqual(len(batch_outcome.tool_calls), 6)
-            self.assertEqual(batch_outcome.usage.total_tokens, 60)
+            self.assertEqual(batch_outcome.usage.total_tokens, 100)
 
 
 if __name__ == "__main__":

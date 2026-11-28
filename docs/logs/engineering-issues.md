@@ -227,3 +227,27 @@ Replace the duplicate inline presets with one `demoPresets` module: five editabl
 
 ### Verification
 `backend/.venv/bin/pytest -q` (`130 passed`), `feishu-mock` (`17 passed`), `pnpm test` (`67 passed`), `pnpm typecheck`, `pnpm build`, `python3 -m unittest discover -s scripts -v` (`27 passed`), and `python3 scripts/check_release_bundle.py` (8/8) all exited `0`. A live clean-volume run on `deepseek-flash` verified repeat seeding (12 orders / 15 payments / 3 departments with zero tickets), the admin shortcut (A1002 high `SENT` + one alert, then A1001 medium `NONE`, progress `已受理 #…`), bulk purchase (low/support/no alert), body-only `A9999` (`BODY`, truthful `订单不存在`, medium/support/no alert), multi-site checkout 502 (high/tech/`SENT`, second alert), `A1004` (`待发货`), `A1011` (two attempts, one success, 69.99 USD, medium, no alert), and conflicting A1001/A1002 with an explicit A1001 confirmation (`CONFIRMED`, effective A1001, medium, no alert). Enterprise-mocked pages hid both demo entrances and issued no intake POST or `/receiver/mode` request.
+
+---
+
+## ENG-011: Unverified Payment and Shipment Claims Passing Factual Validation
+
+- **Date:** 2026-11-28
+- **Severity:** High (Reliability / Factual Accuracy)
+- **Area:** `backend/app/ai/validator.py`, `backend/app/ai/analyzer.py`, `backend/tests/test_ai_analyzer.py`, `backend/tests/test_sse_reanalyze.py`
+- **Status:** Resolved
+
+### Symptom
+Deterministic review showed that an `A1001` output asserting "three payments totaling CNY 999" (while the same run's `query_payment` returned one successful CNY 199 charge), or describing the shipped `A1001` as `待发货`, would pass validation. The contradiction was injected in focused validator and adapter tests; real live `deepseek-flash` runs did not spontaneously fabricate it. `validate_and_reconcile` rejected completed-refund claims and shipment claims without any order evidence, but never compared explicit payment counts/totals or shipment wording with same-run, same-order tool evidence. A rejected output also ended the run without giving the real model a chance to repair it.
+
+### Root Cause
+The validator had no deterministic extraction for explicit payment counts (`N笔/次`, Arabic or Chinese numerals) or total-worded amounts, and `_check_no_fabricated_shipment` only ran when order evidence was absent or missing, so verified status contradictions passed. `finalize_node` raised `AnalysisOutputError` directly, so the model never saw its concrete validation failure plus the evidence it had already fetched.
+
+### Resolution
+- `_check_payment_claims` rejects payment-count and total-amount assertions contradicted by `successful_payment_count` / `total_success_amount_cents`, while allowing customer-attributed reports, negated clauses, failed-to-successful record counts, and per-payment amounts distinct from the total. Counts with a `成功` qualifier must equal the successful-payment count. Chinese compound numerals such as `十一` are parsed, and malformed matched forms are rejected instead of skipped. Total amounts require a currency marker/unit, and the numeric span is matched atomically so `共 12 笔`/`共 12 个门店` cannot be read as an amount of `1`.
+- `_check_shipment_claims` compares `已发货`/`待发货` with the verified same-order status and keeps the existing non-existent-order rejection.
+- Attributed and negated claims are scoped per clause with independent-assertion markers (`实际`, `经核实`, adversatives, coordinators such as `且`/`并且`) so a later coordinated or factual clause is still checked.
+- `LangGraphAnalyzerAdapter.finalize_node` catches the first `AnalysisOutputError`, appends one `HumanMessage` with the concrete issue and same-order `query_order`/`query_payment` evidence to the existing conversation, invokes the real model once without tools inside the remaining deadline, and revalidates. A second rejection uses the existing failure path; token usage and tool-call audit records are preserved, valid first outputs incur no extra model call, and transport errors are not swallowed or retried as output repair.
+
+### Verification
+RED: focused tests failed with `AnalysisOutputError not raised` for contradictory count/amount and shipment cases, and invalid output returned `succeeded=True` because no revision ran. GREEN: `backend/.venv/bin/python -m pytest -q` reported `136 passed`, including the non-monetary total (`共 12 个门店`, `共 12 笔订单`), compound-numeral (`十一笔`), `成功`-qualifier, and coordinated-clause (`未发现异常且…`) regressions. Live `deepseek-flash` runs kept A1001 at medium with two tool calls and A1002 high with two tool calls; an injected A1001 run asserting three payments totaling CNY 999 was corrected by the real default `ChatOpenAI` factory in three factory calls with one tool call, producing one successful CNY 199 payment within the 20-second deadline.

@@ -60,13 +60,13 @@ docker compose down -v && docker compose up --build
 
 ## 自动化验证
 
-测试覆盖确认送达后禁止重发、发送失败后重试、送达结果未知时的确认及崩溃恢复、只读证据查询、退款与发货结论校验、公开查询字段白名单、幂等提交，以及浏览器断开连接后仍可保存分析结果的增量 SSE 流程。
+测试覆盖确认送达后禁止重发、发送失败后重试、送达结果未知时的确认及崩溃恢复、只读证据查询、退款结论及支付与物流事实一致性校验、公开查询字段白名单、幂等提交，以及浏览器断开连接后仍可保存分析结果的增量 SSE 流程。
 
 请在对应目录运行各项命令。
 
 | 目录 | 命令 | 已验证结果 |
 | --- | --- | --- |
-| `backend/` | `uv run --python 3.12 pytest -v` | 130 项测试通过 |
+| `backend/` | `uv run --python 3.12 pytest -v` | 136 项测试通过 |
 | `feishu-mock/` | `uv run --python 3.12 pytest -v` | 17 项测试通过 |
 | `frontend/` | `pnpm test && pnpm typecheck && pnpm build` | 67 项测试通过，类型检查和独立构建通过 |
 | 仓库根目录 | `python3 -m unittest discover -s scripts -v` | 27 项测试通过 |
@@ -76,7 +76,7 @@ docker compose down -v && docker compose up --build
 
 项目总投入约 **6 小时**。Codex 协助项目规划、起草 BRD、PRD、ADR 和规格文档，并协助录制演示。Claude 协助交付复核。
 
-交付前的改进包括按分句校验退款结论、对模型诊断信息做脱敏、通过独立部署的 Next.js 代理转发增量 SSE，以及在浏览器断开后继续处理并保存结果。参见[工程问题记录](docs/logs/engineering-issues.md)和[项目状态](docs/status.md)。
+交付前的改进包括按分句校验退款结论、核对支付笔数与合计金额及物流状态是否与同次工具证据一致、校验未通过时把具体原因与工具证据回传模型修订一次、对模型诊断信息做脱敏、通过独立部署的 Next.js 代理转发增量 SSE，以及在浏览器断开后继续处理并保存结果。参见[工程问题记录](docs/logs/engineering-issues.md)和[项目状态](docs/status.md)。
 
 待验证项包括在宿主机上实际运行 Ollama，以及可选企业试点对接真实 OIDC 和 SMTP 服务。
 

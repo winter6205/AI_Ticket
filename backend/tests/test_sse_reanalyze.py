@@ -538,7 +538,10 @@ def test_sse_reanalyze_validation_failure_emits_invalid_validation_before_failed
         ]
     )
     bad_validation_model = _ScriptedFakeModel(
-        [AIMessage(content="not-json-output-with-sk-test-secret-key")]
+        [
+            AIMessage(content="not-json-output-with-sk-test-secret-key"),
+            AIMessage(content="still-not-json-output-with-sk-test-secret-key"),
+        ]
     )
     active_model = {"current": initial_model}
     adapter = LangGraphAnalyzerAdapter(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 import json
 import re
 from typing import Any
@@ -21,16 +22,47 @@ _COMPLETED_REFUND_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _CLAUSE_BOUNDARY_PATTERN = re.compile(
-    r"[。！？!?；;，,\n]|\.(?=\s|$)|但是|但|不过|然而|而是|\b(?:but|however)\b",
+    r"[。！？!?；;，,\n]|\.(?=\s|$)|但是|但|不过|然而|而是|并且|并|且|同时|另外|此外"
+    r"|\b(?:but|however)\b",
     re.IGNORECASE,
 )
-_REFUND_NEGATION_PATTERN = re.compile(
+_NEGATION_PATTERN = re.compile(
     r"(?:未|没有|尚未|并非|不是|不会|不能|不可|不得|切勿|请勿|不要|勿|禁止|严禁|避免|无需|无须|是否"
     r"|\b(?:not|never|no|without|don't|do not|cannot|can't|must not|should not|avoid|whether)\b)",
     re.IGNORECASE,
 )
+_ATTRIBUTION_SCOPE_BOUNDARY_PATTERN = re.compile(
+    r"[。！？!?；;\n]|\.(?=\s|$)|但是|但|不过|然而|而是|\b(?:but|however)\b"
+    r"|经核实|核实后|实际|事实上|查询显示|查询结果|系统显示|后台显示|工具显示|经查|确认后",
+    re.IGNORECASE,
+)
+_ATTRIBUTION_PATTERN = re.compile(
+    r"(?:客户|顾客|用户|买家|消费者|customer|buyer|user)[^。！？!?；;\n]{0,16}?"
+    r"(?:称|表示|反馈|反映|声称|投诉|询问|问|说|提到|claim|claims|said|says|reported|reports|states|asked)",
+    re.IGNORECASE,
+)
 _SHIPMENT_CLAIM_PATTERN = re.compile(r"(已发货|待发货)")
-_MISSING_ORDER_NEGATIONS = ("未", "没", "并非", "不是", "不存在", "无", "cannot ", "not ")
+_CHINESE_DIGITS = {
+    "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
+    "六": 6, "七": 7, "八": 8, "九": 9,
+}
+_CHINESE_NUMERALS = {**_CHINESE_DIGITS, "十": 10}
+_PAYMENT_COUNT_PATTERN = re.compile(
+    r"(?P<count_before>\d+|[一二两三四五六七八九十]+)\s*(?:笔|次)\s*(?:成功)?\s*"
+    r"(?:支付|付款|扣款|扣费|交易)"
+    r"|(?:支付|付款|扣款|扣费|扣了|charged|charges?|payments?|transactions?)\s*(?:了)?\s*"
+    r"(?P<count_after>\d+|[一二两三四五六七八九十]+)\s*(?:笔|次|times?)"
+    r"|(?P<count_en>\d+)\s*(?:payments?|charges?|times?)",
+    re.IGNORECASE,
+)
+_TOTAL_AMOUNT_PATTERN = re.compile(
+    r"(?:合计|总计|共计|总额|累计|一共|共|total|totaling)\s*(?:为|是|达|约|达到)?\s*"
+    r"(?P<symbol>[¥￥$]|CNY|RMB|USD|CAD|人民币|美元|加元)?\s*"
+    r"(?P<amount>(?>\d[\d,]*(?:\.\d{1,2})?))\s*"
+    r"(?P<unit>元|CNY|RMB|USD|CAD|人民币|美元|加元)?"
+    r"(?!\s*(?:笔|次|条|个|件|payments?|times?))",
+    re.IGNORECASE,
+)
 
 
 class AnalysisOutputError(Exception):
@@ -104,28 +136,143 @@ def _diagnostic_snippet(text: str, start: int, end: int, max_len: int = 120) -> 
     return f"{prefix}{snippet}{suffix}"[:max_len]
 
 
+def _claim_scope(text: str, start: int) -> tuple[str, str]:
+    """Return the negation clause and attribution scope preceding a claim match."""
+    prefix = text[:start]
+    negation_clause = _CLAUSE_BOUNDARY_PATTERN.split(prefix)[-1]
+    attribution_scope = _ATTRIBUTION_SCOPE_BOUNDARY_PATTERN.split(prefix)[-1]
+    return negation_clause, attribution_scope
+
+
+def _claim_is_qualified_out(text: str, start: int) -> bool:
+    """Whether a claim is negated or reported as the customer's own statement."""
+    negation_clause, attribution_scope = _claim_scope(text, start)
+    return bool(_NEGATION_PATTERN.search(negation_clause)) or bool(
+        _ATTRIBUTION_PATTERN.search(attribution_scope)
+    )
+
+
+def _parse_claim_count(raw: str, snippet: str) -> int:
+    """Parse an Arabic digit or Chinese numeral count up to 99, rejecting malformed forms."""
+    if raw.isdigit():
+        return int(raw)
+    if raw in _CHINESE_NUMERALS:
+        return _CHINESE_NUMERALS[raw]
+    tens, separator, ones = raw.partition("十")
+    if separator and len(tens) <= 1 and len(ones) <= 1:
+        tens_value = 1 if tens == "" else _CHINESE_DIGITS.get(tens)
+        ones_value = 0 if ones == "" else _CHINESE_DIGITS.get(ones)
+        if tens_value is not None and ones_value is not None:
+            return tens_value * 10 + ones_value
+    raise AnalysisOutputError(
+        f"Model output contains an unparseable payment count: {snippet}"
+    )
+
+
+def _normalize_currency_marker(marker: str | None) -> str | None:
+    if not marker:
+        return None
+    token = marker.strip().lower()
+    if token in {"¥", "￥", "cny", "rmb", "人民币", "元"}:
+        return "CNY"
+    if token in {"$", "usd", "美元"}:
+        return "USD"
+    return "CAD"
+
+
+def _parse_amount_cents(raw: str) -> int:
+    return int((Decimal(raw.replace(",", "")) * 100).to_integral_value())
+
+
 def _check_no_completed_refund_claim(text: str) -> None:
     for match in _COMPLETED_REFUND_PATTERN.finditer(text):
         prefix = text[: match.start()]
         clause_prefix = _CLAUSE_BOUNDARY_PATTERN.split(prefix)[-1]
-        if not _REFUND_NEGATION_PATTERN.search(clause_prefix):
+        if not _NEGATION_PATTERN.search(clause_prefix):
             snippet = _diagnostic_snippet(text, match.start(), match.end())
             raise AnalysisOutputError(
                 f"Model output claims an unsupported completed refund: {snippet}"
             )
 
 
-def _check_no_fabricated_shipment(text: str) -> None:
-    for match in _SHIPMENT_CLAIM_PATTERN.finditer(text):
-        prefix = text[max(0, match.start() - 6) : match.start()].lower()
-        if not any(token in prefix for token in _MISSING_ORDER_NEGATIONS):
+def _check_payment_claims(text: str, verified_payment: dict[str, Any]) -> None:
+    """Reject explicit payment counts and totals contradicted by same-order evidence."""
+    success_count = int(verified_payment.get("successful_payment_count", 0) or 0)
+    raw_records = verified_payment.get("records")
+    records = raw_records if isinstance(raw_records, list) else []
+    success_total = int(verified_payment.get("total_success_amount_cents", 0) or 0)
+    records_total = sum(
+        int(record.get("amount_cents", 0) or 0)
+        for record in records
+        if isinstance(record, dict)
+    )
+    currency = str(verified_payment.get("currency") or "CNY").upper()
+
+    for match in _PAYMENT_COUNT_PATTERN.finditer(text):
+        if _claim_is_qualified_out(text, match.start()):
+            continue
+        snippet = _diagnostic_snippet(text, match.start(), match.end())
+        count = _parse_claim_count(
+            match.group("count_before") or match.group("count_after") or match.group("count_en"),
+            snippet,
+        )
+        clause, _ = _claim_scope(text, match.start())
+        claim_phrase = f"{clause}{match.group(0)}"
+        success_context = "成功" in claim_phrase or "success" in claim_phrase.lower()
+        acceptable = {success_count} if success_context else {success_count, len(records)}
+        if count not in acceptable:
+            raise AnalysisOutputError(
+                f"Model output claims an unsupported payment count: {snippet}"
+            )
+
+    for match in _TOTAL_AMOUNT_PATTERN.finditer(text):
+        if _claim_is_qualified_out(text, match.start()):
+            continue
+        cents = _parse_amount_cents(match.group("amount"))
+        clause, _ = _claim_scope(text, match.start())
+        failure_context = any(
+            token in clause.lower() for token in ("失败", "failed", "尝试", "attempt")
+        )
+        acceptable = {success_total}
+        if failure_context:
+            acceptable.add(records_total)
+        claimed_currency = _normalize_currency_marker(
+            match.group("symbol") or match.group("unit")
+        )
+        if claimed_currency is None:
+            continue
+        if claimed_currency != currency or cents not in acceptable:
             snippet = _diagnostic_snippet(text, match.start(), match.end())
             raise AnalysisOutputError(
-                f"Model output claims shipment status for a non-existent order: {snippet}"
+                f"Model output claims an unsupported payment total: {snippet}"
             )
 
 
-def _collect_same_order_evidence(
+def _check_shipment_claims(
+    text: str,
+    effective_order_id: str | None,
+    verified_order: dict[str, Any] | None,
+) -> None:
+    """Reject shipment claims that contradict same-run order evidence or lack any order."""
+    if not effective_order_id:
+        return
+    order_known = verified_order is not None and verified_order.get("exists") is True
+    verified_status = str(verified_order.get("status") or "") if order_known else ""
+    for match in _SHIPMENT_CLAIM_PATTERN.finditer(text):
+        if _claim_is_qualified_out(text, match.start()):
+            continue
+        snippet = _diagnostic_snippet(text, match.start(), match.end())
+        if not order_known:
+            raise AnalysisOutputError(
+                f"Model output claims shipment status for a non-existent order: {snippet}"
+            )
+        if verified_status in ("已发货", "待发货") and match.group(0) != verified_status:
+            raise AnalysisOutputError(
+                f"Model output contradicts verified order status: {snippet}"
+            )
+
+
+def collect_same_order_evidence(
     tool_calls: list[ToolCallRecord],
     effective_order_id: str | None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -270,9 +417,13 @@ def _reconcile_priority_and_facts(
     verified_order: dict[str, Any] | None,
     verified_payment: dict[str, Any] | None,
 ) -> ValidatedAnalysis:
+    combined_text = f"{summary}\n{suggestion}"
+    if request.effective_order_id:
+        _check_shipment_claims(combined_text, request.effective_order_id, verified_order)
+    if verified_payment is not None:
+        _check_payment_claims(combined_text, verified_payment)
+
     order_missing = verified_order is not None and verified_order.get("exists") is False
-    if request.effective_order_id and (verified_order is None or order_missing):
-        _check_no_fabricated_shipment(f"{summary}\n{suggestion}")
     if order_missing and priority == "高":
         priority = "中"
 
@@ -315,7 +466,7 @@ def validate_and_reconcile(
 ) -> ValidatedAnalysis:
     """Validate JSON fields and reconcile priority/facts against same-run, same-order evidence."""
     category, priority, summary, suggestion, high_reason = _parse_validated_fields(raw_text)
-    verified_order, verified_payment = _collect_same_order_evidence(
+    verified_order, verified_payment = collect_same_order_evidence(
         tool_calls=tool_calls,
         effective_order_id=request.effective_order_id,
     )

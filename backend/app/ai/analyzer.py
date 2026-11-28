@@ -17,7 +17,12 @@ from langgraph.graph import END, START, StateGraph
 
 from app.ai.prompt import build_system_prompt, build_user_message
 from app.ai.tools import RunToolExecutor, ToolExecutionContext
-from app.ai.validator import ValidatedAnalysis, validate_and_reconcile
+from app.ai.validator import (
+    AnalysisOutputError,
+    ValidatedAnalysis,
+    collect_same_order_evidence,
+    validate_and_reconcile,
+)
 from app.config import Settings, redact_secrets
 from app.seams import (
     AnalysisOutcome,
@@ -110,6 +115,35 @@ def _remaining_seconds(deadline: float, cancelled: threading.Event) -> float:
     if cancelled.is_set() or remaining <= 0:
         raise AnalysisDeadlineError("Analysis deadline exceeded")
     return remaining
+
+
+def _build_correction_feedback(
+    issue: str,
+    request: AnalysisRequest,
+    tool_calls: list[ToolCallRecord],
+) -> str:
+    """Build one repair message carrying the concrete issue and same-order tool evidence."""
+    verified_order, verified_payment = collect_same_order_evidence(
+        tool_calls, request.effective_order_id
+    )
+    evidence: list[dict[str, Any]] = []
+    if verified_order is not None:
+        evidence.append({"tool": "query_order", "result": verified_order})
+    if verified_payment is not None:
+        evidence.append({"tool": "query_payment", "result": verified_payment})
+    evidence_text = (
+        json.dumps(evidence, ensure_ascii=False)
+        if evidence
+        else "本次分析未取得同订单工具证据。"
+    )
+    return (
+        "上一版 JSON 输出未通过确定性事实校验，必须基于本次分析已获取的同订单只读工具证据修正。\n"
+        f"校验失败原因：{issue}\n"
+        f"effective_order_id：{request.effective_order_id or 'NONE'}\n"
+        f"同订单工具证据（JSON）：{evidence_text}\n"
+        "请只输出修正后的单个 JSON 对象，字段与格式要求与之前完全一致；"
+        "不得编造证据之外的订单状态、支付笔数或金额，也不得声称已完成退款。"
+    )
 
 
 class LangGraphAnalyzerAdapter:
@@ -338,12 +372,29 @@ class LangGraphAnalyzerAdapter:
                 "tool_budget_exhausted": executor.budget_exhausted,
             }
 
+        def _revise_output_once(state: _GraphState, issue: Exception) -> str:
+            remaining = _remaining_seconds(deadline, cancelled)
+            safe_issue = redact_secrets(str(issue), self._settings.known_secrets())
+            feedback = HumanMessage(
+                content=_build_correction_feedback(safe_issue, request, executor.records)
+            )
+            model = self._llm_factory(remaining)
+            response = model.invoke([*state["messages"], feedback])
+            _remaining_seconds(deadline, cancelled)
+            with state_lock:
+                _accumulate_usage(usage_state, response)
+            return _extract_message_text(response)
+
         def finalize_node(state: _GraphState) -> dict[str, Any]:
             _remaining_seconds(deadline, cancelled)
             last_message = state["messages"][-1]
             raw_text = _extract_message_text(last_message)
             try:
-                validated = validate_and_reconcile(raw_text, request, executor.records)
+                try:
+                    validated = validate_and_reconcile(raw_text, request, executor.records)
+                except AnalysisOutputError as first_issue:
+                    raw_text = _revise_output_once(state, first_issue)
+                    validated = validate_and_reconcile(raw_text, request, executor.records)
             except Exception as exc:
                 safe_issue = redact_secrets(str(exc), self._settings.known_secrets())
                 emit_progress(
